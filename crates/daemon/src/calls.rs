@@ -7,7 +7,7 @@
 
 use std::collections::VecDeque;
 use std::io::Read;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -22,6 +22,8 @@ const CALLS: [u64; 2] = [107, 109];
 const MAX_INFLATED: u64 = 1024 * 1024;
 const MAX_NAME: usize = 120;
 const REMEMBERED: usize = 20;
+/// How long the service goes on repeating one push.
+const REPEATED: Duration = Duration::from_secs(120);
 /// The longest push that is kept for answering.
 const LONGEST_PUSH: usize = 256 * 1024;
 /// Teams stops ringing after about this long.
@@ -30,6 +32,9 @@ pub const RINGING: Duration = Duration::from_secs(30);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ring {
     pub call: String,
+    /// Who this invitation is to: a new one each time. A meeting is one call from start to end,
+    /// and everyone who asks you to join it asks with a participant of their own.
+    pub participant: Option<String>,
     /// The caller as the chat service knows people: their object id.
     pub from: Option<String>,
     pub name: String,
@@ -66,10 +71,35 @@ fn inflated(bytes: &[u8]) -> Option<Value> {
         .or_else(|| read(GzDecoder::new(bytes)))
 }
 
+/// Pushes already rung. The service repeats a push; a repeat is one to the same participant of the
+/// same call. Someone asking you into a meeting a second time is not a repeat.
+#[derive(Default)]
+struct Heard(VecDeque<((String, Option<String>), Instant)>);
+
+impl Heard {
+    /// Whether this is the first time, and if so remembers it.
+    fn first(&mut self, ring: &Ring, now: Instant) -> bool {
+        self.0
+            .retain(|(_, at)| now.saturating_duration_since(*at) < REPEATED);
+        let key = (ring.call.clone(), ring.participant.clone());
+        if self.0.iter().any(|(heard, _)| *heard == key) {
+            return false;
+        }
+        self.0.push_back((key, now));
+        if self.0.len() > REMEMBERED {
+            self.0.pop_front();
+        }
+        true
+    }
+}
+
 /// A call, if that is what a push is about.
 fn ring(body: &str) -> Option<Ring> {
     let push: Value = serde_json::from_str(body).ok()?;
-    if !CALLS.contains(&push.get("evt")?.as_u64()?) {
+    let kind = push.get("evt")?.as_u64()?;
+    if !CALLS.contains(&kind) {
+        // Only its kind, which is a number, so that one that should ring can be found.
+        tracing::info!(kind, "a push about calls that does not ring");
         return None;
     }
     let bytes = |key: &str| STANDARD.decode(push.get(key)?.as_str()?.trim()).ok();
@@ -82,6 +112,8 @@ fn ring(body: &str) -> Option<Ring> {
         .or_else(|| id(&payload, "/callNotification/links/attach"))?;
     Some(Ring {
         call,
+        participant: id(&payload, "/debugContent/participantId")
+            .or_else(|| id(&payload, "/callNotification/to/participantId")),
         name: text(&payload, "/callNotification/from/displayName")
             .unwrap_or_else(|| "Someone".into()),
         from: from.strip_prefix("8:orgid:").map(str::to_ascii_lowercase),
@@ -126,8 +158,7 @@ impl Calls {
         let mut callbacks = realtime.take_callbacks().ok_or("no callbacks")?;
         let (commands, mut queue) = mpsc::unbounded_channel();
         tokio::spawn(async move {
-            // The service repeats itself.
-            let mut known: VecDeque<String> = VecDeque::new();
+            let mut heard = Heard::default();
             loop {
                 tokio::select! {
                     // Messages come on the other connection.
@@ -135,12 +166,8 @@ impl Calls {
                     callback = callbacks.recv() => {
                         let Some(callback) = callback else { return };
                         let Some(ring) = ring(&callback.body) else { continue };
-                        if known.contains(&ring.call) {
+                        if !heard.first(&ring, Instant::now()) {
                             continue;
-                        }
-                        known.push_back(ring.call.clone());
-                        if known.len() > REMEMBERED {
-                            known.pop_front();
                         }
                         if rings.send(ring).is_err() {
                             return;
@@ -257,6 +284,53 @@ mod tests {
         ] {
             assert_eq!(ring(body), None, "{body}");
         }
+    }
+
+    /// Someone in a meeting asks you to join it: the meeting's call, a participant of its own.
+    fn invitation(participant: &str) -> String {
+        let mut meeting = payload();
+        meeting["debugContent"] = json!({"callId": "meeting-1", "participantId": participant});
+        meeting["groupChat"] = json!({"threadId": "19:meeting_m@thread.v2"});
+        meeting["conversationInvitation"] = json!({"isMultiParty": true, "subject": "Stand-up"});
+        plain(&meeting)
+    }
+
+    #[test]
+    fn being_asked_into_a_meeting_again_rings_again() {
+        let mut heard = Heard::default();
+        let now = Instant::now();
+        let first = ring(&invitation("p-1")).unwrap();
+        assert_eq!(first.call, "meeting-1");
+        assert_eq!(first.participant.as_deref(), Some("p-1"));
+        assert!(heard.first(&first, now));
+        // The service repeats itself.
+        assert!(!heard.first(&ring(&invitation("p-1")).unwrap(), now));
+        // A colleague asks again from the roster, or the meeting calls you back in.
+        assert!(heard.first(
+            &ring(&invitation("p-2")).unwrap(),
+            now + Duration::from_secs(40)
+        ));
+    }
+
+    #[test]
+    fn a_push_without_a_participant_is_a_repeat_only_for_a_while() {
+        let mut heard = Heard::default();
+        let now = Instant::now();
+        let one = ring(&plain(&payload())).unwrap();
+        assert_eq!(one.participant, None);
+        assert!(heard.first(&one, now));
+        assert!(!heard.first(&one, now + Duration::from_secs(60)));
+        assert!(heard.first(&one, now + REPEATED + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn the_participant_is_found_where_teams_puts_it() {
+        let mut to = payload();
+        to["callNotification"]["to"] = json!({"participantId": "p-9"});
+        assert_eq!(
+            ring(&plain(&to)).unwrap().participant.as_deref(),
+            Some("p-9")
+        );
     }
 
     #[test]

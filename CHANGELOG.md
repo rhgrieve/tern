@@ -1,5 +1,13 @@
 # Changes
 
+## Unreleased
+
+**Fixed**
+
+- Being asked to join a meeting rings each time. The service took a second invitation into the
+  same meeting, or being called back into it, for a repeat of the first and stayed silent. The
+  log now also names the kind of a call's push that does not ring.
+
 ## 0.3.2
 
 **Fixed**

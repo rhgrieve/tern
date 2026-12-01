@@ -589,6 +589,8 @@ impl Daemon {
             let messages = self.messages.as_ref()?;
             messages.chat_with(ring.from.as_deref()?)
         });
+        // Asked again into the same meeting: one notification, which the newer invitation keeps.
+        self.ringing.retain(|(rung, ..)| rung.call != ring.call);
         self.notifier.ring(&ring, chat.clone()).await;
         self.ringtone.start();
         self.ringing.push((ring, chat, Instant::now() + RINGING));

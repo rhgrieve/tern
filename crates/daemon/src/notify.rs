@@ -823,6 +823,7 @@ mod tests {
     fn calls_are_answered_here() {
         let ring = Ring {
             call: "x".into(),
+            participant: None,
             from: Some("ada".into()),
             name: "Ada Quill".into(),
             chat: None,
@@ -903,6 +904,7 @@ mod tests {
         assert_eq!(notifier.asides.lock().unwrap().len(), 1, "replaced");
         let ring = Ring {
             call: "x".into(),
+            participant: None,
             from: None,
             name: "Ada <b>".into(),
             chat: None,
