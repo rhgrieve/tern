@@ -5,8 +5,10 @@
 **Fixed**
 
 - Being asked to join a meeting rings each time. The service took a second invitation into the
-  same meeting, or being called back into it, for a repeat of the first and stayed silent. The
-  log now also names the kind of a call's push that does not ring.
+  same meeting, or being called back into it, for a repeat of the first and stayed silent.
+- The log tells why a call did not ring: its push was of another kind, or could not be read
+  (and which part was missing), or the connection for calls was down. That connection's own
+  ups and downs are logged as "calls can ring" and "calls cannot ring".
 
 ## 0.3.2
 

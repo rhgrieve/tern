@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use chatsvc::realtime::{Realtime, RealtimeConfig};
+use chatsvc::realtime::{Realtime, RealtimeConfig, RealtimeEvent, StatusKind};
 use flate2::read::{DeflateDecoder, GzDecoder, ZlibDecoder};
 use serde_json::Value;
 use session::Session;
@@ -93,24 +93,56 @@ impl Heard {
     }
 }
 
-/// A call, if that is what a push is about.
+/// A call, if that is what a push is about. Why one does not ring goes to the log, with nothing
+/// of the call itself: a missed call is otherwise not to be told from no call.
 fn ring(body: &str) -> Option<Ring> {
-    let push: Value = serde_json::from_str(body).ok()?;
-    let kind = push.get("evt")?.as_u64()?;
-    if !CALLS.contains(&kind) {
-        // Only its kind, which is a number, so that one that should ring can be found.
-        tracing::info!(kind, "a push about calls that does not ring");
-        return None;
+    match heard(body) {
+        Ok(ring) => Some(ring),
+        Err(Unrung::Other) => None,
+        Err(Unrung::Kind(kind)) => {
+            tracing::info!(kind, "a push about calls of a kind that does not ring");
+            None
+        }
+        Err(Unrung::Unread(kind, why)) => {
+            tracing::warn!(
+                kind,
+                why,
+                "a call's push could not be read, so it does not ring"
+            );
+            None
+        }
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Unrung {
+    /// Not a push with a kind: no call.
+    Other,
+    Kind(u64),
+    Unread(u64, &'static str),
+}
+
+fn heard(body: &str) -> Result<Ring, Unrung> {
+    let push: Value = serde_json::from_str(body).map_err(|_| Unrung::Other)?;
+    let kind = push
+        .get("evt")
+        .and_then(Value::as_u64)
+        .ok_or(Unrung::Other)?;
+    if !CALLS.contains(&kind) {
+        return Err(Unrung::Kind(kind));
+    }
+    let unread = |why| Unrung::Unread(kind, why);
     let bytes = |key: &str| STANDARD.decode(push.get(key)?.as_str()?.trim()).ok();
     let payload: Value = match bytes("gp") {
-        Some(plain) => serde_json::from_slice(&plain).ok()?,
-        None => inflated(&bytes("cp")?)?,
+        Some(plain) => serde_json::from_slice(&plain).map_err(|_| unread("gp is not JSON"))?,
+        None => inflated(&bytes("cp").ok_or_else(|| unread("neither gp nor cp"))?)
+            .ok_or_else(|| unread("cp is not compressed JSON"))?,
     };
-    let from = id(&payload, "/callNotification/from/id")?;
+    let from = id(&payload, "/callNotification/from/id").ok_or_else(|| unread("no caller id"))?;
     let call = id(&payload, "/debugContent/callId")
-        .or_else(|| id(&payload, "/callNotification/links/attach"))?;
-    Some(Ring {
+        .or_else(|| id(&payload, "/callNotification/links/attach"))
+        .ok_or_else(|| unread("no call id"))?;
+    Ok(Ring {
         call,
         participant: id(&payload, "/debugContent/participantId")
             .or_else(|| id(&payload, "/callNotification/to/participantId")),
@@ -125,6 +157,21 @@ fn ring(body: &str) -> Option<Ring> {
             .is_some_and(|all| all.iter().any(|one| one == "Video")),
         push: (body.len() <= LONGEST_PUSH && !body.contains('\n')).then(|| body.to_owned()),
     })
+}
+
+/// The connection for calls is not the one the log calls Teams: it is told apart.
+fn status(event: &RealtimeEvent) {
+    let RealtimeEvent::Status(status) = event else {
+        return;
+    };
+    match status.kind {
+        StatusKind::Connected => tracing::info!("calls can ring"),
+        StatusKind::Disconnected | StatusKind::Error => tracing::warn!(
+            detail = status.detail,
+            "calls cannot ring until their connection is back"
+        ),
+        StatusKind::MessageLoss => {}
+    }
 }
 
 enum Command {
@@ -162,7 +209,13 @@ impl Calls {
             loop {
                 tokio::select! {
                     // Messages come on the other connection.
-                    event = realtime.recv() => if event.is_none() { return },
+                    event = realtime.recv() => match event {
+                        Some(event) => status(&event),
+                        None => {
+                            tracing::warn!("calls will not ring: their connection ended");
+                            return;
+                        }
+                    },
                     callback = callbacks.recv() => {
                         let Some(callback) = callback else { return };
                         let Some(ring) = ring(&callback.body) else { continue };
@@ -331,6 +384,36 @@ mod tests {
             ring(&plain(&to)).unwrap().participant.as_deref(),
             Some("p-9")
         );
+    }
+
+    #[test]
+    fn why_a_push_does_not_ring_is_told() {
+        let mut nobody = payload();
+        nobody["callNotification"]["from"] = json!({});
+        let mut no_call = payload();
+        no_call["debugContent"] = json!({});
+        no_call["callNotification"]["links"] = json!({});
+        for (body, why) in [
+            ("{}".to_owned(), Unrung::Other),
+            ("[1]".to_owned(), Unrung::Other),
+            (push(110, "gp", b"{}"), Unrung::Kind(110)),
+            (
+                "{\"evt\":107}".to_owned(),
+                Unrung::Unread(107, "neither gp nor cp"),
+            ),
+            (
+                "{\"evt\":109,\"gp\":\"IQ==\"}".to_owned(),
+                Unrung::Unread(109, "gp is not JSON"),
+            ),
+            (
+                "{\"evt\":107,\"cp\":\"AAAA\"}".to_owned(),
+                Unrung::Unread(107, "cp is not compressed JSON"),
+            ),
+            (plain(&nobody), Unrung::Unread(107, "no caller id")),
+            (plain(&no_call), Unrung::Unread(107, "no call id")),
+        ] {
+            assert_eq!(heard(&body).unwrap_err(), why, "{body}");
+        }
     }
 
     #[test]
