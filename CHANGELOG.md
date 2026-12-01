@@ -1,5 +1,16 @@
 # Changes
 
+## Unreleased
+
+**New**
+
+- Code in messages is in colour, in the language it is marked as (`rust`, `Python`, `C#`,
+  `PowerShell`, and some 200 more), or that its first line says (`#!/bin/sh`). The colours follow
+  the light or dark style.
+- SVG pictures are shown. SVG files sent in a chat are shown as pictures above their link, fetched
+  only while you look at the chat, as Teams' own pictures are not. Tern draws them itself: nothing
+  outside the file is read, and no other program is asked.
+
 ## 0.3.2
 
 **Fixed**

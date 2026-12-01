@@ -628,7 +628,23 @@ fn content(message: &MessageRecord) -> Vec<Block> {
             url: preview.url,
         })));
     }
+    let mut downloadable = 0;
     for file in files(message) {
+        if tern_engine::is_downloadable(&file) {
+            // Counted as the service counts them.
+            let index = downloadable;
+            downloadable += 1;
+            if tern_engine::shown_as_picture(&file) {
+                blocks.push(Block::Picture {
+                    url: tern_engine::file_picture(
+                        &message.conversation_id,
+                        &message.message_id,
+                        index,
+                    ),
+                    size: None,
+                });
+            }
+        }
         let name = rich::shown(&one_line(&file.name));
         // Opens in the browser; the daemon's copy is behind `tern-cli get`.
         blocks.push(Block::Text(if rich::may_open(&file.open_url) {

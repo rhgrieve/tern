@@ -7,7 +7,7 @@ use std::time::Duration;
 use chatsvc::realtime::{EventKind, MessageEvent};
 use chrono::{DateTime, Utc};
 use session::Session;
-use store::{MessageRecord, Store};
+use store::Store;
 use teams_core::CoreEvent;
 use teams_core::Presence;
 use tern_engine::{
@@ -103,15 +103,6 @@ fn availability(presence: Presence) -> Option<Availability> {
         Known::Offline => Availability::Offline,
         Known::Unknown => return None,
     })
-}
-
-/// The files of a message that can be downloaded.
-pub fn downloadable(message: &MessageRecord) -> Vec<teams_core::FileCard> {
-    teams_core::files(message)
-        .into_iter()
-        .filter(|file| file.kind != teams_core::FileKind::Loop)
-        .filter(|file| file.open_url.starts_with("https://"))
-        .collect()
 }
 
 /// Asks for the pictures and faces of recent chats, after the first sync and now and then.
@@ -490,7 +481,7 @@ impl Messages {
             .messages_by_id(conversation, &[message.to_owned()])
             .ok()
             .and_then(|mut found| found.remove(message))
-            .and_then(|message| downloadable(&message).into_iter().nth(index))
+            .and_then(|message| tern_engine::downloadable(&message).into_iter().nth(index))
             .map(|file| file.open_url);
         let (files, teams) = (self.files.clone(), self.teams.clone());
         async move {

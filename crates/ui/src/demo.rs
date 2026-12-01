@@ -97,7 +97,7 @@ pub fn store() -> Store {
         "<p>Yes, see <a href=\"https://example.com/harbour/plans/2026/tide-table-final-version\">https://example.com/harbour/plans/2026/tide-table-final-version</a></p>",
         "<p>Great. Two things left:</p><ul><li>paint the north buoy</li><li>call the pilot<ul><li>before noon</li></ul></li></ul>",
         "<blockquote>call the pilot</blockquote><p>Done, she is in at 14:00 👍🏽</p>",
-        "<p>The script for the log:</p><pre><code>for reading in tide {\n    println!(\"{reading:>6.2}\");\n}</code></pre>",
+        "<p>The script for the log:</p><pre><code class=\"language-rust\">// Two places, as the board shows them.\nfor reading in tide {\n    println!(\"{reading:>6.2}\");\n}</code></pre>",
         "<table><tr><td><b>Buoy</b></td><td><b>State</b></td></tr><tr><td>North</td><td>painted</td></tr><tr><td>South</td><td>waiting</td></tr></table>",
         "<p>مرحبا بالجميع، 日本語も大丈夫 ✨</p>",
         "<p>Can someone look at this before the meeting? It is a longer note, so it wraps over a few lines and shows how text flows when the window is wide, and how it behaves when the window is narrow.</p>",
