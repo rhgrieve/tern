@@ -28,6 +28,11 @@ pub enum News {
         url: String,
         here: bool,
     },
+    /// A file of a message shown as the picture `url` is at `path`, or cannot be had.
+    FilePicture {
+        url: String,
+        path: Option<std::path::PathBuf>,
+    },
     /// The service answered a reaction.
     Reacted {
         message: String,
@@ -111,7 +116,7 @@ async fn run(mut queue: mpsc::UnboundedReceiver<Request>, news: mpsc::UnboundedS
             } else if matches!(request, Request::Send { .. }) {
                 // In the order they were written.
                 answer(request, news).await;
-            } else if matches!(request, Request::Picture { .. }) {
+            } else if matches!(request, Request::Picture { .. } | Request::File { .. }) {
                 let pictures = pictures.clone();
                 tokio::task::spawn_local(async move {
                     let _turn = pictures.acquire().await;
@@ -144,6 +149,21 @@ async fn answer(request: Request, news: mpsc::UnboundedSender<News>) {
     if let Request::Picture { url } = request {
         let here = matches!(outcome, Ok(Response::Done));
         let _ = news.send(News::Picture { url, here });
+        return;
+    }
+    // Only pictures ask for files.
+    if let Request::File {
+        conversation,
+        message,
+        index,
+    } = request
+    {
+        let path = match outcome {
+            Ok(Response::Path(path)) => Some(path),
+            _ => None,
+        };
+        let url = tern_engine::file_picture(&conversation, &message, index);
+        let _ = news.send(News::FilePicture { url, path });
         return;
     }
     if let Request::Pin { conversation, on } = request {

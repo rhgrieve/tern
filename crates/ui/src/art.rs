@@ -32,7 +32,27 @@ struct Art {
     moving: Vec<(String, Frames)>,
     /// Since when pictures are waited for; none where that was given up.
     waiting: HashMap<String, Option<Instant>>,
+    /// Files of messages shown as pictures, where the service keeps them.
+    files: HashMap<String, PathBuf>,
     scale: i32,
+}
+
+impl Art {
+    /// Where the picture is on this computer.
+    fn path(&self, url: &str) -> Option<PathBuf> {
+        if tern_engine::picture_file(url).is_some() {
+            return self.files.get(url).filter(|path| path.exists()).cloned();
+        }
+        store::find_image_file(self.folder.as_ref()?, url)
+    }
+}
+
+/// The file of a message that is shown as a picture `url` is here.
+pub fn file_came(url: &str, path: PathBuf) {
+    ART.with_borrow_mut(|art| {
+        art.files.insert(url.to_owned(), path);
+        art.waiting.remove(url);
+    });
 }
 
 thread_local! {
@@ -133,7 +153,7 @@ struct Decoded {
     width: i32,
     height: i32,
     stride: usize,
-    alpha: bool,
+    format: gdk::MemoryFormat,
 }
 
 impl Decoded {
@@ -143,22 +163,57 @@ impl Decoded {
             width: picture.width(),
             height: picture.height(),
             stride: picture.rowstride() as usize,
-            alpha: picture.has_alpha(),
+            format: if picture.has_alpha() {
+                gdk::MemoryFormat::R8g8b8a8
+            } else {
+                gdk::MemoryFormat::R8g8b8
+            },
         }
     }
 
+    fn drawn(drawn: crate::svg::Drawn) -> Option<Decoded> {
+        Some(Decoded {
+            bytes: drawn.bytes,
+            width: i32::try_from(drawn.width).ok()?,
+            height: i32::try_from(drawn.height).ok()?,
+            stride: drawn.width as usize * 4,
+            format: gdk::MemoryFormat::R8g8b8a8Premultiplied,
+        })
+    }
+
     fn texture(self) -> gdk::Texture {
-        let format = if self.alpha {
-            gdk::MemoryFormat::R8g8b8a8
-        } else {
-            gdk::MemoryFormat::R8g8b8
-        };
         let bytes = glib::Bytes::from_owned(self.bytes);
-        gdk::MemoryTexture::new(self.width, self.height, format, &bytes, self.stride).upcast()
+        gdk::MemoryTexture::new(self.width, self.height, self.format, &bytes, self.stride).upcast()
     }
 }
 
+/// An SVG picture, drawn as large as it is shown; `None` when the file is not one.
+fn decode_svg(path: &std::path::Path, scale: i32) -> Option<Option<Decoded>> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut head = [0; 1024];
+    let read = file.read(&mut head).ok()?;
+    if !crate::svg::is_svg(&head[..read]) {
+        return None;
+    }
+    let mut data = head[..read].to_vec();
+    let fits = file
+        .take(crate::svg::MAX_BYTES)
+        .read_to_end(&mut data)
+        .is_ok_and(|_| (data.len() as u64) < crate::svg::MAX_BYTES);
+    let side = |length: i32| u32::try_from(length.saturating_mul(scale)).unwrap_or(u32::MAX);
+    Some(
+        fits.then(|| crate::svg::draw(&data, side(WIDTH), side(HEIGHT), scale as f32))
+            .flatten()
+            .and_then(Decoded::drawn),
+    )
+}
+
 fn decode(path: &std::path::Path, scale: i32) -> Option<Decoded> {
+    // Drawn by Tern itself, never by whatever the computer would read SVG with.
+    if let Some(drawn) = decode_svg(path, scale) {
+        return drawn;
+    }
     let (_, width, height) = gdk_pixbuf::Pixbuf::file_info(path)?;
     if i64::from(width) * i64::from(height) > MAX_PIXELS {
         return None;
@@ -255,11 +310,11 @@ fn frames(path: PathBuf, size: (i32, i32), show: impl FnOnce(Option<Frames>) + '
 /// Gives the picture to `show`, at once when it is decoded already; `None` when it is not cached.
 pub fn picture(url: &str, show: impl FnOnce(Option<&gdk::Texture>) + 'static) {
     let (known, path, scale) = ART.with_borrow(|art| {
-        let path = art
-            .folder
-            .as_ref()
-            .and_then(|folder| store::find_image_file(folder, url));
-        (art.pictures.get(url).cloned(), path, art.scale.max(1))
+        (
+            art.pictures.get(url).cloned(),
+            art.path(url),
+            art.scale.max(1),
+        )
     });
     if known.is_some() {
         return show(known.as_ref());
@@ -320,7 +375,7 @@ pub fn give_up(url: &str) {
 
 /// The file of a picture that is on this computer.
 pub fn file(url: &str) -> Option<PathBuf> {
-    ART.with_borrow(|art| store::find_image_file(art.folder.as_ref()?, url))
+    ART.with_borrow(|art| art.path(url))
 }
 
 /// Decodes a picture in full, off the main thread.
@@ -337,13 +392,13 @@ pub fn whole(file: PathBuf, show: impl FnOnce(Option<gdk::Texture>) + 'static) {
 
 /// The picture is on this computer.
 pub fn has_picture(url: &str) -> bool {
-    ART.with_borrow(|art| {
-        art.pictures.contains_key(url)
-            || art
-                .folder
-                .as_ref()
-                .is_some_and(|folder| store::find_image_file(folder, url).is_some())
-    })
+    ART.with_borrow(|art| art.pictures.contains_key(url) || art.path(url).is_some())
+}
+
+/// Whether the picture can be asked for while the user looks: from the service's cache or
+/// Giphy, or a file of a message.
+pub fn may_show(url: &str) -> bool {
+    tern_engine::may_show(url) || tern_engine::picture_file(url).is_some()
 }
 
 /// How large a picture is shown that says how large it is.

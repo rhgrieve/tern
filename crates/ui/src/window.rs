@@ -1127,12 +1127,12 @@ impl Window {
 
     /// A picture that is not here: asks for it again, or opens it where it is.
     fn find_picture(self: &Rc<Self>, url: &str) {
-        if tern_engine::may_show(url) {
+        if art::may_show(url) {
             // Already on its way.
             if art::wait_for(url).is_none() && !self.desk.demo {
                 art::wait_again(url);
                 self.list.show_pictures();
-                self.client.ask(Request::Picture { url: url.into() });
+                self.client.ask(picture_request(url));
             }
         } else if crate::rich::may_open(url) {
             let toasts = self.toasts.clone();
@@ -1149,18 +1149,18 @@ impl Window {
         }
     }
 
-    /// Asks for pictures from elsewhere, only while the user looks at the conversation: who has
-    /// them is not to learn when a message arrives.
+    /// Asks for pictures from elsewhere, and files shown as pictures, only while the user looks
+    /// at the conversation: who has them is not to learn when a message arrives.
     fn want_giphy(self: &Rc<Self>) {
         if self.desk.demo || !self.window.is_active() || !self.is_reading() {
             return;
         }
         let mut wanted = false;
-        for url in self.list.giphy() {
+        for url in self.list.looked_for() {
             let new = self.state.borrow_mut().asked.insert(url.clone());
             if new && !art::has_picture(&url) {
                 art::wait_again(&url);
-                self.client.ask(Request::Picture { url });
+                self.client.ask(picture_request(&url));
                 wanted = true;
             }
         }
@@ -1177,7 +1177,7 @@ impl Window {
         let mut state = self.state.borrow_mut();
         let mut missing = false;
         for url in model::pictures(items) {
-            if tern_engine::is_giphy(url) {
+            if crate::list::looked_for(url) {
                 continue;
             }
             if !state.asked.contains(url) {
@@ -1391,6 +1391,13 @@ impl Window {
                 if let Some(viewer) = self.viewer.borrow().as_ref() {
                     viewer.load(&url);
                 }
+            }
+            News::FilePicture { url, path } => {
+                match path {
+                    Some(path) => art::file_came(&url, path),
+                    None => art::give_up(&url),
+                }
+                self.list.show_pictures();
             }
             News::Reacted {
                 message,
@@ -1959,6 +1966,20 @@ impl Window {
     /// For tests and screenshots.
     pub fn list(&self) -> &MessageList {
         &self.list
+    }
+}
+
+/// What the service is asked for a picture: the picture, or the file of a message it is.
+fn picture_request(url: &str) -> Request {
+    match tern_engine::picture_file(url) {
+        Some((conversation, message, index)) => Request::File {
+            conversation: conversation.to_owned(),
+            message: message.to_owned(),
+            index,
+        },
+        None => Request::Picture {
+            url: url.to_owned(),
+        },
     }
 }
 

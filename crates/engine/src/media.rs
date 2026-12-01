@@ -119,6 +119,45 @@ pub fn pictures(message: &MessageRecord) -> Vec<ImageRef> {
     found
 }
 
+/// The files of a message that can be downloaded, in the order `Request::File` counts them.
+pub fn downloadable(message: &MessageRecord) -> Vec<teams_core::FileCard> {
+    teams_core::files(message)
+        .into_iter()
+        .filter(is_downloadable)
+        .collect()
+}
+
+/// Whether a file of a message can be downloaded.
+pub fn is_downloadable(file: &teams_core::FileCard) -> bool {
+    file.kind != teams_core::FileKind::Loop && file.open_url.starts_with("https://")
+}
+
+/// How the picture that is a file of a message is named, where pictures are named by address.
+const FILE_PICTURE: &str = "tern-file:";
+
+/// A file of a message that is shown as a picture: SVG, which Teams shows only as a file.
+pub fn shown_as_picture(file: &teams_core::FileCard) -> bool {
+    file.kind == teams_core::FileKind::Image
+        && file
+            .name
+            .rsplit_once('.')
+            .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("svg"))
+}
+
+/// The name of the picture that is the `index`th downloadable file of a message.
+pub fn file_picture(conversation: &str, message: &str, index: usize) -> String {
+    format!("{FILE_PICTURE}{index}/{message}/{conversation}")
+}
+
+/// Which file of which message a picture is: its conversation, message and index.
+pub fn picture_file(url: &str) -> Option<(&str, &str, usize)> {
+    let rest = url.strip_prefix(FILE_PICTURE)?;
+    let (index, rest) = rest.split_once('/')?;
+    let (message, conversation) = rest.split_once('/')?;
+    let index = index.parse().ok()?;
+    (!message.is_empty() && !conversation.is_empty()).then_some((conversation, message, index))
+}
+
 pub trait Pictures: Send + Sync + 'static {
     fn has(&self, image: &ImageRef) -> bool;
     fn fetch(&self, image: &ImageRef) -> impl Future<Output = Result<(), Failure>> + Send;
@@ -459,6 +498,33 @@ mod tests {
         );
         assert!(may_prefetch(&found[0].url));
         assert_eq!(custom_emoji("like"), None);
+    }
+
+    #[test]
+    fn a_file_shown_as_a_picture_names_its_message() {
+        let conversation = "19:abc@thread.v2";
+        let url = file_picture(conversation, "1764000000000", 2);
+        assert_eq!(picture_file(&url), Some((conversation, "1764000000000", 2)));
+        // It is never an address the service fetches.
+        assert!(!may_show(&url) && !may_prefetch(&url));
+        for bad in [
+            "tern-file:x/1/c",
+            "tern-file:1//c",
+            "tern-file:1/m/",
+            "https://x/1/m/c",
+        ] {
+            assert_eq!(picture_file(bad), None, "{bad}");
+        }
+        let file = |name: &str| teams_core::FileCard {
+            name: name.into(),
+            kind: teams_core::FileKind::from_name(name),
+            content_type: None,
+            size: None,
+            open_url: "https://x.sharepoint.com/f".into(),
+        };
+        assert!(shown_as_picture(&file("plan.SVG")));
+        assert!(!shown_as_picture(&file("shot.png")));
+        assert!(!shown_as_picture(&file("svg")));
     }
 
     fn image(url: &str) -> ImageRef {

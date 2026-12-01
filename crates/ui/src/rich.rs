@@ -9,6 +9,8 @@ pub enum Block {
     Code {
         language: Option<String>,
         text: String,
+        /// What its pieces are, for their colours.
+        tokens: std::sync::Arc<[crate::highlight::Token]>,
     },
     Quote(Vec<Block>),
     Heading(String),
@@ -31,6 +33,17 @@ pub enum Block {
     /// What is behind a link, as Teams saw it.
     Preview(Box<Preview>),
     Rule,
+}
+
+impl Block {
+    /// Code, with what its pieces are.
+    pub fn code(language: Option<String>, text: &str) -> Block {
+        Block::Code {
+            tokens: crate::highlight::tokens(language.as_deref(), text),
+            language,
+            text: text.to_owned(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -151,10 +164,9 @@ impl Builder {
     fn add(&mut self, spans: &[Span], depth: u32) {
         for span in spans {
             match span {
-                Span::CodeBlock { language, code } => self.block(Block::Code {
-                    language: language.clone(),
-                    text: code.trim_end_matches('\n').to_owned(),
-                }),
+                Span::CodeBlock { language, code } => {
+                    self.block(Block::code(language.clone(), code.trim_end_matches('\n')))
+                }
                 Span::Heading { children, .. } => {
                     let markup = inline(children);
                     self.block(Block::Heading(markup));
