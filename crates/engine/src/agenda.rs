@@ -17,6 +17,8 @@ const REMINDERS: i64 = 2;
 const USUAL: i64 = 15;
 /// A meeting that began this long ago is no longer told of.
 const LATE: i64 = 5;
+/// Someone may start a meeting this long before its time.
+const EARLY: i64 = 30;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -174,6 +176,9 @@ pub enum Stage {
     Soon,
     /// It begins.
     Now,
+    /// Someone has started it: its chat says so. Told also of a meeting the user wants no
+    /// reminder of, as Teams does.
+    Started,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -209,6 +214,40 @@ impl Reminders {
             }
         }
         due
+    }
+}
+
+impl Reminders {
+    /// The meeting whose chat is `chat`, which someone has just started, if it is to be told of.
+    /// Told once; that it begins is then not told any more.
+    pub fn started(
+        &mut self,
+        meetings: &[Meeting],
+        chat: &str,
+        now: DateTime<Utc>,
+    ) -> Option<Reminder> {
+        // A recurring meeting has one chat for all its days.
+        let meeting = meetings
+            .iter()
+            .filter(|meeting| meeting.chat.as_deref() == Some(chat))
+            .filter(|meeting| {
+                !meeting.all_day && !meeting.cancelled && meeting.answer != Answer::Declined
+            })
+            .filter(|meeting| now >= meeting.start - Duration::minutes(EARLY) && now < meeting.end)
+            .min_by_key(|meeting| (meeting.start - now).num_seconds().abs())?;
+        let key = |stage| (meeting.id.clone(), meeting.start, stage);
+        if self.told.contains(&key(Stage::Started)) {
+            return None;
+        }
+        for stage in [Stage::Soon, Stage::Now, Stage::Started] {
+            if !self.told.contains(&key(stage)) {
+                self.told.push(key(stage));
+            }
+        }
+        Some(Reminder {
+            meeting: meeting.clone(),
+            stage: Stage::Started,
+        })
     }
 }
 
@@ -393,6 +432,65 @@ mod tests {
         assert_eq!(with(|meeting| meeting.answer = Answer::Declined), 0);
         assert_eq!(with(|meeting| meeting.all_day = true), 0);
         assert_eq!(with(|meeting| meeting.remind = None), 0);
+    }
+
+    fn in_chat(mut meeting: Meeting) -> Meeting {
+        meeting.chat = Some("19:meeting_s@thread.v2".into());
+        meeting
+    }
+
+    #[test]
+    fn a_started_meeting_is_told_once_and_then_not_as_it_begins() {
+        let mut reminders = Reminders::default();
+        let meetings = [in_chat(standup())];
+        let early = at("2026-11-25T08:58:00Z");
+        let told = reminders.started(&meetings, "19:meeting_s@thread.v2", early);
+        assert_eq!(told.map(|told| told.stage), Some(Stage::Started));
+        assert_eq!(
+            reminders.started(&meetings, "19:meeting_s@thread.v2", early),
+            None
+        );
+        assert!(reminders.due(&meetings, meetings[0].start).is_empty());
+        assert_eq!(
+            reminders.started(&meetings, "19:other@thread.v2", early),
+            None
+        );
+    }
+
+    #[test]
+    fn a_started_meeting_is_told_without_a_reminder_of_its_own() {
+        let mut meeting = in_chat(standup());
+        meeting.remind = None;
+        let now = at("2026-11-25T09:01:00Z");
+        assert!(Reminders::default().due(&[meeting.clone()], now).is_empty());
+        let told = Reminders::default().started(&[meeting], "19:meeting_s@thread.v2", now);
+        assert_eq!(told.map(|told| told.stage), Some(Stage::Started));
+    }
+
+    #[test]
+    fn of_a_recurring_meeting_todays_is_told_and_only_while_it_may_run() {
+        let chat = "19:meeting_s@thread.v2";
+        let today = in_chat(standup());
+        let mut yesterday = today.clone();
+        yesterday.start -= Duration::days(1);
+        yesterday.end -= Duration::days(1);
+        let meetings = [yesterday, today.clone()];
+        let told = Reminders::default().started(&meetings, chat, at("2026-11-25T09:02:00Z"));
+        assert_eq!(told.map(|told| told.meeting.start), Some(today.start));
+        for when in ["2026-11-25T08:29:00Z", "2026-11-25T09:30:00Z"] {
+            assert_eq!(
+                Reminders::default().started(&meetings, chat, at(when)),
+                None,
+                "{when}"
+            );
+        }
+        let with = |change: fn(&mut Meeting)| {
+            let mut meeting = today.clone();
+            change(&mut meeting);
+            Reminders::default().started(&[meeting], chat, at("2026-11-25T09:02:00Z"))
+        };
+        assert_eq!(with(|meeting| meeting.cancelled = true), None);
+        assert_eq!(with(|meeting| meeting.answer = Answer::Declined), None);
     }
 
     #[test]

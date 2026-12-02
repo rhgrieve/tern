@@ -48,6 +48,8 @@ const STEP: Duration = Duration::from_secs(3);
 const WATCHED: usize = 600;
 /// What a window says it shows counts for this long.
 const VIEWED: Duration = Duration::from_secs(60);
+/// That a meeting started is news for this long; older, it is history being filled in.
+const STARTED_NEWS: i64 = 10;
 const PAUSE: Duration = Duration::from_secs(60 * 60);
 const RECONNECT_FIRST: Duration = Duration::from_secs(2);
 const RECONNECT_MAX: Duration = Duration::from_secs(60);
@@ -621,6 +623,36 @@ impl Daemon {
         }
     }
 
+    /// Tells that someone started a meeting of the user's calendar, as its chat says.
+    async fn meeting_started(&mut self, arrived: &tern_engine::Arrived) {
+        let now = Utc::now();
+        let me = self.messages.as_ref().map(|messages| messages.account());
+        let started = arrived.messages.iter().any(|message| {
+            now - message.created_at < chrono::Duration::minutes(STARTED_NEWS)
+                && teams_core::call_event(message).is_some_and(|event| {
+                    event.phase == teams_core::CallPhase::Started
+                        && event.call_type == teams_core::CallType::Meeting
+                        && !event.initiated_by(me)
+                })
+        });
+        if !started || self.machine.state() == State::Sleeping {
+            return;
+        }
+        let Some(due) = self
+            .reminders
+            .started(&self.meetings, &arrived.conversation, now)
+        else {
+            tracing::info!("a meeting started that is not one of today's in your calendar");
+            return;
+        };
+        if self.quiet() {
+            tracing::info!("a meeting of yours started; not shown, as you want no notifications");
+            return;
+        }
+        tracing::info!("a meeting of yours started");
+        self.notifier.remind(&due).await;
+    }
+
     /// The user wants no notifications now.
     fn quiet(&self) -> bool {
         self.paused()
@@ -642,6 +674,9 @@ impl Daemon {
             && event.phase == teams_core::CallPhase::Ended
         {
             self.stop_ringing(Some(&arrived.conversation)).await;
+        }
+        if let News::Arrived(arrived) = &news {
+            self.meeting_started(arrived).await;
         }
         let quiet = self.quiet();
         let Some(messages) = &mut self.messages else {

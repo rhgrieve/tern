@@ -1,5 +1,14 @@
 # Changes
 
+## Unreleased
+
+**New**
+
+- When someone starts a meeting of your calendar, a notification says so, with Join, as Teams
+  does: also for a meeting you turned its reminder off for. It takes the place of the meeting's
+  reminder, and is not shown when you declined the meeting, in Do not disturb, or with
+  notifications paused. The log says when one started and whether it was shown.
+
 ## 0.3.3
 
 **Fixed**
