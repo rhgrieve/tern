@@ -84,8 +84,12 @@ computers. You also need a keyring such as GNOME Keyring or KWallet.
 **Flatpak**
 
 ```sh
-flatpak install --user --or-update ./tern-*-x86_64.flatpak
+flatpak install --user https://rhgrieve.github.io/tern/io.github.rhgrieve.Tern.flatpakref
 ```
+
+Tern is then updated with your other Flatpak apps, by `flatpak update` or your software centre. A
+release's `.flatpak` file installs the same Tern, updated the same way:
+`flatpak install --user --or-update ./tern-*-x86_64.flatpak`.
 
 **AppImage**
 

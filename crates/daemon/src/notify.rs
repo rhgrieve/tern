@@ -215,6 +215,8 @@ fn reminder(reminder: &Reminder, now: DateTime<Utc>) -> Note<'static> {
     let minutes = ((meeting.start - now).num_seconds() + 30) / 60;
     let title = match (reminder.stage, minutes) {
         (Stage::Now, _) => format!("{name} begins"),
+        (Stage::Started, _) if meeting.subject.is_empty() => "Meeting started".to_owned(),
+        (Stage::Started, _) => format!("Meeting started: {name}"),
         (Stage::Soon, ..1) => format!("{name} is about to begin"),
         (Stage::Soon, 1) => format!("{name} in a minute"),
         (Stage::Soon, 2..120) => format!("{name} in {minutes} minutes"),
@@ -823,6 +825,7 @@ mod tests {
     fn calls_are_answered_here() {
         let ring = Ring {
             call: "x".into(),
+            participant: None,
             from: Some("ada".into()),
             name: "Ada Quill".into(),
             chat: None,
@@ -869,6 +872,13 @@ mod tests {
         assert_eq!(title(Stage::Soon, 60), "Standup in a minute");
         assert_eq!(title(Stage::Soon, 10), "Standup is about to begin");
         assert_eq!(title(Stage::Now, -20), "Standup begins");
+        assert_eq!(title(Stage::Started, 120), "Meeting started: Standup");
+        let mut untitled = due(Stage::Started);
+        untitled.meeting.subject = String::new();
+        assert_eq!(
+            reminder(&untitled, meeting().start).title,
+            "Meeting started"
+        );
         let note = reminder(&due(Stage::Soon), meeting().start);
         let keys: Vec<_> = note.choices.iter().map(|(key, ..)| *key).collect();
         assert_eq!(keys, [OPEN, "join"]);
@@ -903,6 +913,7 @@ mod tests {
         assert_eq!(notifier.asides.lock().unwrap().len(), 1, "replaced");
         let ring = Ring {
             call: "x".into(),
+            participant: None,
             from: None,
             name: "Ada <b>".into(),
             chat: None,

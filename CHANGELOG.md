@@ -10,6 +10,29 @@
 - SVG pictures are shown. SVG files sent in a chat are shown as pictures above their link, fetched
   only while you look at the chat, as Teams' own pictures are not. Tern draws them itself: nothing
   outside the file is read, and no other program is asked.
+- The Flatpak can be updated like your other Flatpak apps, by `flatpak update`, GNOME Software or
+  Shelly: install it from the repo each release publishes at <https://rhgrieve.github.io/tern/>,
+  or from a release's `.flatpak` file, which now names that repo. Both are signed. A Tern
+  installed from an earlier `.flatpak` file has to be installed once more to be updated.
+
+## 0.3.4
+
+**New**
+
+- When someone starts a meeting of your calendar, a notification says so, with Join, as Teams
+  does: also for a meeting you turned its reminder off for. It takes the place of the meeting's
+  reminder, and is not shown when you declined the meeting, in Do not disturb, or with
+  notifications paused. The log says when one started and whether it was shown.
+
+## 0.3.3
+
+**Fixed**
+
+- Being asked to join a meeting rings each time. The service took a second invitation into the
+  same meeting, or being called back into it, for a repeat of the first and stayed silent.
+- The log tells why a call did not ring: its push was of another kind, or could not be read
+  (and which part was missing), or the connection for calls was down. That connection's own
+  ups and downs are logged as "calls can ring" and "calls cannot ring".
 
 ## 0.3.2
 
