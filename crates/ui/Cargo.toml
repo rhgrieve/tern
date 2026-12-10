@@ -28,6 +28,11 @@ tern-engine.workspace = true
 url.workspace = true
 tern-ipc.workspace = true
 tokio.workspace = true
+syntect = { version = "5", default-features = false, features = ["parsing", "default-syntaxes", "regex-onig"] }
+two-face = { version = "0.5", default-features = false, features = ["syntect-onig"] }
+# See atan2f in main.rs.
+libm = "0.2"
+resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 
 [dev-dependencies]
 tempfile.workspace = true

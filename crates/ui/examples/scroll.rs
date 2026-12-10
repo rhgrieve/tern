@@ -32,10 +32,10 @@ fn item(number: i64) -> Item {
         ))],
         3 => vec![
             Block::Text("Look:".into()),
-            Block::Code {
-                language: None,
-                text: "fn main() {\n    println!(\"hi\");\n}\n".repeat(4),
-            },
+            Block::code(
+                Some("rust".into()),
+                &"fn main() {\n    println!(\"hi\");\n}\n".repeat(4),
+            ),
         ],
         4 => vec![
             Block::Quote(vec![Block::Text(text(1))]),

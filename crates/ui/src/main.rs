@@ -14,6 +14,18 @@ use tern_ui::window::{Window, load_style, save_picture};
 
 const APP: &str = "io.github.rhgrieve.Tern";
 
+// The SVG pictures' arcs (in resvg) use atan2f and acosf. Built on glibc 2.43 or newer, Tern would
+// ask for that glibc's own versions of them and not start on older systems: Tern has them itself.
+#[unsafe(no_mangle)]
+extern "C" fn atan2f(y: f32, x: f32) -> f32 {
+    libm::atan2f(y, x)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn acosf(x: f32) -> f32 {
+    libm::acosf(x)
+}
+
 /// Options for trying things out: `--demo`, and with it `--open ID`, `--own`, `--size WxH`, `--dark`,
 /// `--light`, `--calendar`, `--calling`, `--screenshot FILE`. `--measure` times the real cache without showing that
 /// anything was read.

@@ -95,6 +95,12 @@ pub struct MessageList {
     opened: Rc<Cell<u64>>,
 }
 
+/// A picture asked for only while the user looks at it: one from Giphy, which would learn when
+/// the message came, or a file of a message.
+pub fn looked_for(url: &str) -> bool {
+    tern_engine::is_giphy(url) || tern_engine::picture_file(url).is_some()
+}
+
 pub fn unboxed(object: &glib::Object) -> Option<Rc<Item>> {
     let object = object.downcast_ref::<BoxedAnyObject>()?;
     Some(object.borrow::<Rc<Item>>().clone())
@@ -481,13 +487,14 @@ impl MessageList {
             .collect()
     }
 
-    /// The pictures from Giphy in what is shown, the newest first.
-    pub fn giphy(&self) -> Vec<String> {
+    /// The pictures in what is shown that are asked for only while the user looks at them, the
+    /// newest first.
+    pub fn looked_for(&self) -> Vec<String> {
         let shown = self.shown.borrow();
         let all = crate::model::pictures(shown.iter().map(|item| item.as_ref()));
         all.into_iter()
             .rev()
-            .filter(|url| tern_engine::is_giphy(url))
+            .filter(|url| looked_for(url))
             .map(str::to_owned)
             .collect()
     }
@@ -856,6 +863,137 @@ mod tests {
     /// As the composer's test: needs a display.
     #[test]
     #[ignore = "needs a display"]
+    fn svg_pictures_and_files_are_drawn_and_code_has_colour() {
+        gtk::init().unwrap();
+        adw::init().unwrap();
+        crate::window::load_style();
+        let folder = tempfile::tempdir().unwrap();
+        let store = std::sync::Arc::new(crate::demo::store());
+        crate::art::set_source(store, Some(folder.path().to_owned()), 1);
+        let svg = |colour: &str| {
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40">
+                    <rect width="80" height="40" fill="{colour}"/></svg>"#
+            )
+        };
+        let hosted = "https://us-api.asm.skype.com/v1/objects/svg/views/imgo";
+        let file = tern_engine::file_picture("19:chat@thread.v2", "1764000000000", 0);
+        let item = |id: &str, blocks| Item {
+            id: id.into(),
+            sender: "Ann".into(),
+            text: "text".into(),
+            blocks,
+            sent: true,
+            ..Default::default()
+        };
+        let list = MessageList::default();
+        let window = gtk::Window::builder()
+            .default_width(600)
+            .default_height(700)
+            .child(&list.whole)
+            .build();
+        window.present();
+        let wait = |milliseconds: u64| {
+            let end = Instant::now() + Duration::from_millis(milliseconds);
+            while Instant::now() < end {
+                glib::MainContext::default().iteration(false);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        list.set(vec![
+            item("1", vec![shown(hosted)]),
+            item("2", vec![shown(&file)]),
+            item(
+                "3",
+                vec![Block::code(
+                    Some("rust".into()),
+                    "fn main() {\n    let x = 1; // one\n}",
+                )],
+            ),
+        ]);
+        wait(400);
+        fn all<T: IsA<gtk::Widget>>(within: &gtk::Widget, out: &mut Vec<T>) {
+            if let Some(found) = within.downcast_ref::<T>()
+                && within.is_mapped()
+            {
+                out.push(found.clone());
+            }
+            let mut child = within.first_child();
+            while let Some(widget) = child {
+                all(&widget, out);
+                child = widget.next_sibling();
+            }
+        }
+        let root = list.whole.clone().upcast::<gtk::Widget>();
+        let sizes = || {
+            let mut pictures: Vec<gtk::Picture> = Vec::new();
+            all(&root, &mut pictures);
+            let mut sizes: Vec<(i32, i32)> = pictures
+                .iter()
+                .filter_map(|picture| picture.paintable())
+                .map(|it| (it.intrinsic_width(), it.intrinsic_height()))
+                .collect();
+            sizes.sort();
+            sizes
+        };
+        assert_eq!(sizes(), []);
+        // The file is waited for, as a picture is: asking for it tells nobody new.
+        let mut spinners: Vec<adw::Spinner> = Vec::new();
+        all(&root, &mut spinners);
+        assert_eq!(spinners.len(), 2);
+
+        // Both come: the picture into the cache, the file where the service keeps files.
+        let files = store::ImageFileCache::open(folder.path(), 1 << 30).unwrap();
+        files.put(hosted, svg("#ff0000").as_bytes(), "bin").unwrap();
+        let kept = folder.path().join("plan.svg");
+        std::fs::write(&kept, svg("#0000ff")).unwrap();
+        crate::art::file_came(&file, kept);
+        list.show_pictures();
+        wait(400);
+        assert_eq!(sizes(), [(80, 40), (80, 40)]);
+        assert_eq!(
+            crate::art::file(&file),
+            Some(folder.path().join("plan.svg"))
+        );
+
+        // The code has the colours of the style it is shown in.
+        let code = || {
+            let mut labels: Vec<gtk::Label> = Vec::new();
+            all(&root, &mut labels);
+            let label = labels
+                .into_iter()
+                .find(|label| label.has_css_class("monospace"))
+                .unwrap();
+            let attributes = label.attributes().unwrap().attributes();
+            let colours: Vec<(u16, u16, u16)> = attributes
+                .iter()
+                .filter_map(|attribute| attribute.downcast_ref::<gtk::pango::AttrColor>())
+                .map(|attribute| {
+                    let colour = attribute.color();
+                    (colour.red(), colour.green(), colour.blue())
+                })
+                .collect();
+            let faint = attributes
+                .iter()
+                .any(|attribute| attribute.type_() == gtk::pango::AttrType::ForegroundAlpha);
+            (colours, faint)
+        };
+        let style = adw::StyleManager::default();
+        style.set_color_scheme(adw::ColorScheme::ForceLight);
+        wait(100);
+        let (light, faint) = code();
+        assert!(light.len() >= 3 && faint, "{light:?}");
+        style.set_color_scheme(adw::ColorScheme::ForceDark);
+        wait(100);
+        let (dark, _) = code();
+        assert_eq!(dark.len(), light.len());
+        assert_ne!(dark, light);
+        style.set_color_scheme(adw::ColorScheme::Default);
+    }
+
+    /// As the composer's test: needs a display.
+    #[test]
+    #[ignore = "needs a display"]
     fn nothing_moves_at_the_end_when_a_message_is_read() {
         gtk::init().unwrap();
         adw::init().unwrap();
@@ -951,10 +1089,7 @@ mod tests {
             text(&["@Somebody"; 12].join("\u{a0}")),
             shown(url),
             Block::Quote(vec![text(&long), shown(url)]),
-            Block::Code {
-                language: None,
-                text: long.clone(),
-            },
+            Block::code(Some("rust".into()), &long),
             Block::Table {
                 header: true,
                 rows: vec![vec![long.clone(); 6]],

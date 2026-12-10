@@ -474,7 +474,10 @@ impl Part {
     fn set(&mut self, block: &Block, depth: u32) {
         match block {
             Block::Text(markup) | Block::Heading(markup) => set_text(&self.labels[0], markup),
-            Block::Code { text, .. } => self.labels[0].set_text(text),
+            Block::Code { text, tokens, .. } => {
+                self.labels[0].set_text(text);
+                crate::highlight::paint(&self.labels[0], tokens.clone());
+            }
             Block::Item {
                 depth,
                 mark,
@@ -659,7 +662,7 @@ enum Instead {
 fn wait_for(frame: &gtk::Button, url: &str) {
     let instead = if crate::art::file(url).is_some() {
         Instead::Unreadable
-    } else if !tern_engine::may_show(url) {
+    } else if !crate::art::may_show(url) {
         Instead::Elsewhere
     } else if let Some(left) = crate::art::wait_for(url) {
         let (frame, url) = (frame.downgrade(), url.to_owned());
