@@ -204,6 +204,30 @@ jobs:
           sudo apt-get install -qy flatpak xvfb dbus-x11 appstream >/dev/null
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive flathub org.gnome.Platform//51
+      # On main, whose builds become releases, the bundle is signed and names the repo that releases
+      # publish, so that it is updated from there. A pull request has no key, and its bundle names no
+      # repo. See packaging/flatpak/README.md.
+      - name: Take the signing key
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          FLATPAK_SIGNING_KEY: ${{ secrets.FLATPAK_SIGNING_KEY }}
+        run: |
+          if [ ! -s packaging/flatpak/tern.gpg ]; then
+            echo "::notice::No packaging/flatpak/tern.gpg yet: the Flatpak is not signed and names no repo."
+            exit 0
+          fi
+          if [ -z "$FLATPAK_SIGNING_KEY" ]; then
+            echo "::error::packaging/flatpak/tern.gpg is there, but the FLATPAK_SIGNING_KEY secret is not."
+            exit 1
+          fi
+          export GNUPGHOME=$RUNNER_TEMP/gnupg
+          mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --quiet --import <<<"$FLATPAK_SIGNING_KEY"
+          key=$(gpg --show-keys --with-colons packaging/flatpak/tern.gpg | awk -F: '/^fpr/{print $10; exit}')
+          gpg --batch --list-secret-keys "$key" >/dev/null ||
+            { echo "::error::The FLATPAK_SIGNING_KEY secret is not the key of packaging/flatpak/tern.gpg."; exit 1; }
+          echo "GNUPGHOME=$GNUPGHOME" >>"$GITHUB_ENV"
+          echo "TERN_FLATPAK_SIGN=$key" >>"$GITHUB_ENV"
       - name: Put it together
         run: |
           appstreamcli validate --no-net packaging/desktop/*.metainfo.xml
@@ -234,6 +258,12 @@ jobs:
           grep -qi 'not signed in' status.log
           END
           timeout 120 dbus-run-session -- bash -e talk.sh || { cat service.log; exit 1; }
+          # A signed bundle is updated from the repo, and takes only what its key signed from there.
+          if [ -n "${TERN_FLATPAK_SIGN:-}" ]; then
+            origin=$(flatpak info --user --show-origin "$ID")
+            flatpak remotes --user --columns=name,url | grep -q "^$origin[[:space:]]*https://rhgrieve.github.io/tern/repo/"
+            grep -A9 "^\[remote \"$origin\"\]" "$HOME/.local/share/flatpak/repo/config" | grep -q '^gpg-verify=true'
+          fi
       # What the other two do, the Flatpak does: see CLAUDE.md.
       - name: Does all that the others do
         env:

@@ -1,5 +1,14 @@
 # Changes
 
+## Unreleased
+
+**New**
+
+- The Flatpak can be updated like your other Flatpak apps, by `flatpak update`, GNOME Software or
+  Shelly: install it from the repo each release publishes at <https://rhgrieve.github.io/tern/>,
+  or from a release's `.flatpak` file, which now names that repo. Both are signed. A Tern
+  installed from an earlier `.flatpak` file has to be installed once more to be updated.
+
 ## 0.3.4
 
 **New**

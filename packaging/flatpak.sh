@@ -1,6 +1,8 @@
 #!/bin/sh
 # Makes dist/tern-VERSION-x86_64.flatpak from what archive.sh put together. The programs are taken as
-# they are, so this needs flatpak and the runtime below, but no builder.
+# they are, so this needs flatpak and the runtime below, but no builder. TERN_FLATPAK_SIGN is
+# the key to sign with, which gpg finds in GNUPGHOME; TERN_FLATPAK_KEY and TERN_FLATPAK_URL change
+# the repo's public key and address, for trying it out.
 set -eu
 cd "$(dirname "$0")/.."
 id=io.github.rhgrieve.Tern
@@ -38,10 +40,24 @@ flatpak build-finish "$work/app" \
     --talk-name=org.gnome.Mutter.IdleMonitor \
     --system-talk-name=org.freedesktop.login1 \
     --system-talk-name=org.freedesktop.NetworkManager
-flatpak build-export --disable-sandbox "$work/repo" "$work/app" stable
 name=$(basename "$from").flatpak
-flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
-    "$work/repo" "dist/$name" "$id" stable
+# Installed from this file, Tern is updated from the repo that each release publishes (see
+# flatpak-repo.sh): the file names it and its public key, and is signed with that key. Without the
+# signing key, as in a pull request, it names no repo: nothing unsigned is ever taken as an update.
+key=${TERN_FLATPAK_KEY:-packaging/flatpak/tern.gpg}
+url=${TERN_FLATPAK_URL:-https://rhgrieve.github.io/tern/repo/}
+sign=${TERN_FLATPAK_SIGN:-}
+set -- --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+if [ -n "$sign" ] && [ -s "$key" ]; then
+    signing=--gpg-sign=$sign
+    set -- "$@" "$signing" --repo-url="$url" --gpg-keys="$key"
+else
+    signing=
+    echo "flatpak.sh: not signed, so the bundle names no repo to update from" >&2
+fi
+# shellcheck disable=SC2086 # One word or none.
+flatpak build-export $signing --disable-sandbox "$work/repo" "$work/app" stable
+flatpak build-bundle "$@" "$work/repo" "dist/$name" "$id" stable
 cd dist
 sha256sum "$name" >"$name.sha256"
 echo "dist/$name"
