@@ -1,5 +1,13 @@
 # Changes
 
+## Unreleased
+
+**Fixed**
+
+- Code from Teams copies with plain spaces. Teams' own code editor sends every space as one that
+  does not break, which a shell or compiler takes for a letter, so a command copied from it did
+  not run.
+
 ## 0.3.5
 
 **New**
