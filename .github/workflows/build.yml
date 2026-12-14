@@ -237,7 +237,7 @@ jobs:
       - name: Install Flatpak
         run: |
           sudo apt-get update -q
-          sudo apt-get install -qy flatpak xvfb dbus-x11 appstream >/dev/null
+          sudo apt-get install -qy flatpak xvfb dbus-x11 appstream appstream-compose >/dev/null
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive flathub org.gnome.Platform//51
       # On main, whose builds become releases, the bundle is signed and names the repo that releases
@@ -267,6 +267,12 @@ jobs:
       - name: Put it together
         run: |
           appstreamcli validate --no-net packaging/desktop/*.metainfo.xml
+          # Software centres show the newest release there as Tern's version: the release commit
+          # adds it beside the version of Cargo.toml.
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          newest=$(grep -om1 '<release version="[^"]*"' packaging/desktop/*.metainfo.xml | cut -d'"' -f2)
+          [ "$newest" = "$version" ] ||
+            { echo "::error::The metainfo's newest release is $newest, Cargo.toml says $version."; exit 1; }
           tar -C dist -xzf dist/*.tar.gz
           packaging/flatpak.sh
       - name: Install and start

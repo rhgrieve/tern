@@ -1,8 +1,8 @@
 #!/bin/sh
 # Makes dist/tern-VERSION-x86_64.flatpak from what archive.sh put together. The programs are taken as
-# they are, so this needs flatpak and the runtime below, but no builder. TERN_FLATPAK_SIGN is
-# the key to sign with, which gpg finds in GNUPGHOME; TERN_FLATPAK_KEY and TERN_FLATPAK_URL change
-# the repo's public key and address, for trying it out.
+# they are, so this needs flatpak, the runtime below and `appstreamcli compose`, but no builder.
+# TERN_FLATPAK_SIGN is the key to sign with, which gpg finds in GNUPGHOME; TERN_FLATPAK_KEY and
+# TERN_FLATPAK_URL change the repo's public key and address, for trying it out.
 set -eu
 cd "$(dirname "$0")/.."
 id=io.github.rhgrieve.Tern
@@ -23,6 +23,16 @@ cp "$from/share/desktop/$id.svg" "$files/share/icons/hicolor/scalable/apps/"
 cp "$from/share/desktop/$id.metainfo.xml" "$files/share/metainfo/"
 cp "$from"/LICENSE* "$files/share/licenses/$id/"
 sed 's|^Exec=.*/tern |Exec=/app/bin/tern |' "$from/share/dbus/$id.service" >"$files/share/dbus-1/services/$id.service"
+# What GNOME Software, Shelly and `flatpak info` know of Tern (its name, icon, and version from the
+# metainfo's releases) is this catalog, which the repo's appstream branch is made from. Icons in
+# PNG, for software centres that read no other.
+png=
+appstreamcli compose --help | grep -q -- --image-format && png=--image-format=png
+appstreamcli compose $png --components="$id" --prefix=/ --origin="$id" --result-root="$files" \
+    --data-dir="$files/share/app-info/xmls" --icons-dir="$files/share/app-info/icons/flatpak" \
+    "$files" >/dev/null
+test -f "$files/share/app-info/xmls/$id.xml.gz"
+test -f "$files/share/app-info/icons/flatpak/128x128/$id.png"
 
 # Every feature works here as it does in the other two. The network, a window, sound for calls,
 # the keyring (by a portal), and of the desktop: notifications, the tray, whether anybody is there,

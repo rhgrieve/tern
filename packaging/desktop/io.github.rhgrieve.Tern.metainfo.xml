@@ -16,6 +16,18 @@
   <screenshots>
     <screenshot type="default"><image>https://raw.githubusercontent.com/rhgrieve/tern/main/docs/images/window-dark.png</image></screenshot>
   </screenshots>
+  <!-- Each release commit adds its version here, as in Cargo.toml: CI checks they agree. -->
+  <releases>
+    <release version="0.3.5" date="2026-12-14"><url type="details">https://github.com/rhgrieve/tern/releases/tag/v0.3.5</url></release>
+    <release version="0.3.4" date="2026-12-02"><url type="details">https://github.com/rhgrieve/tern/releases/tag/v0.3.4</url></release>
+    <release version="0.3.3" date="2026-12-01"><url type="details">https://github.com/rhgrieve/tern/releases/tag/v0.3.3</url></release>
+    <release version="0.3.2" date="2026-11-27"><url type="details">https://github.com/rhgrieve/tern/releases/tag/v0.3.2</url></release>
+    <release version="0.3.1" date="2026-11-27"><url type="details">https://github.com/rhgrieve/tern/releases/tag/v0.3.1</url></release>
+    <release version="0.3.0" date="2026-11-27"><url type="details">https://github.com/rhgrieve/tern/releases/tag/v0.3.0</url></release>
+    <release version="0.2.1" date="2026-11-25"><url type="details">https://github.com/rhgrieve/tern/releases/tag/v0.2.1</url></release>
+    <release version="0.2.0" date="2026-11-24"><url type="details">https://github.com/rhgrieve/tern/releases/tag/v0.2.0</url></release>
+    <release version="0.1.0" date="2026-11-24"><url type="details">https://github.com/rhgrieve/tern/releases/tag/v0.1.0</url></release>
+  </releases>
   <content_rating type="oars-1.1"><content_attribute id="social-chat">intense</content_attribute></content_rating>
   <supports><control>pointing</control><control>keyboard</control><control>touch</control></supports>
   <requires><display_length compare="ge">340</display_length></requires>
