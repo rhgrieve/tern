@@ -6,7 +6,8 @@ use session::{Method, Request};
 /// The Echo bot, the only one the call may start a chat with.
 const ECHO_BOT: &str = "28:cf28171e-fcfd-47e4-a1d6-79460b0b3ca0";
 
-pub fn allows(request: &Request, region: &str) -> bool {
+/// `chat`, when given, is the one chat whose properties may be read: whether its meeting is on.
+pub fn allows(request: &Request, region: &str, chat: Option<&str>) -> bool {
     let Ok(url) = url::Url::parse(&request.url) else {
         return false;
     };
@@ -20,6 +21,10 @@ pub fn allows(request: &Request, region: &str) -> bool {
     let path = url.path();
     let get = request.method == Method::Get;
     let chats = format!("/api/chatsvc/{region}/v1/");
+    let the_chat = chat.is_some_and(|chat| {
+        url::Url::parse(&crate::live::address(region, chat))
+            .is_ok_and(|asked| asked.path() == path && asked.query() == url.query())
+    });
     match host {
         // Who we are.
         "graph.microsoft.com" => get && path == "/v1.0/me",
@@ -27,6 +32,8 @@ pub fn allows(request: &Request, region: &str) -> bool {
         "teams.microsoft.com" => get && path == "/trap/tokens",
         // The push endpoint the call's answers come to.
         "teams.cloud.microsoft" if path.starts_with("/registrar/prod/V2/registrations") => true,
+        // Whether the meeting of the chat to join is on.
+        "teams.cloud.microsoft" if get && the_chat => true,
         // Looking for the chat with the Echo bot, and starting it the first time.
         "teams.cloud.microsoft" if path.starts_with(&chats) => {
             let rest = &path[chats.len()..];
@@ -79,7 +86,7 @@ mod tests {
                 json!({"members": [{"id": "8:orgid:me"}, {"id": ECHO_BOT}]}),
             ),
         ] {
-            assert!(allows(&request, "amer"), "{}", request.url);
+            assert!(allows(&request, "amer", None), "{}", request.url);
         }
     }
 
@@ -109,7 +116,21 @@ mod tests {
             get("http://api.flightproxy.teams.microsoft.com/x"),
             get("https://us-api.asm.skype.com/v1/objects"),
         ] {
-            assert!(!allows(&request, "amer"), "{}", request.url);
+            assert!(!allows(&request, "amer", None), "{}", request.url);
         }
+    }
+
+    #[test]
+    fn only_the_named_chat_is_read() {
+        let chat = "19:meeting_abc@thread.v2";
+        let address = crate::live::address("amer", chat);
+        assert!(allows(&get(&address), "amer", Some(chat)));
+        assert!(!allows(&get(&address), "amer", None));
+        assert!(!allows(&get(&address), "amer", Some("19:other@thread.v2")));
+        assert!(!allows(&post(&address, json!({})), "amer", Some(chat)));
+        let messages = address.replace("?view", "/messages?view");
+        assert!(!allows(&get(&messages), "amer", Some(chat)));
+        let elsewhere = crate::live::address("emea", chat);
+        assert!(!allows(&get(&elsewhere), "amer", Some(chat)));
     }
 }

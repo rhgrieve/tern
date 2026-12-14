@@ -229,6 +229,27 @@ pub fn store() -> Store {
         .to_string(),
         ..Default::default()
     });
+    // The launch meeting is going on: its chat shows the banner with Join.
+    let started = teams_core::CallEvent {
+        phase: teams_core::CallPhase::Started,
+        call_type: teams_core::CallType::Meeting,
+        call_id: "launch".into(),
+        duration_seconds: None,
+        initiator_id: Some("ada".into()),
+        initiator_name: Some("Ada Quill".into()),
+        participant_ids: Vec::new(),
+        participant_names: Vec::new(),
+        recording: None,
+    };
+    messages.push(MessageRecord {
+        conversation_id: "c2".into(),
+        message_id: "launch-started".into(),
+        sender_id: Some("ada".into()),
+        sender_name: Some("Ada Quill".into()),
+        created_at: now - Duration::minutes(12),
+        call_event_json: Some(started.to_json()),
+        ..Default::default()
+    });
     let _ = store.upsert_messages(&messages);
     let read: Vec<store::ReadHorizonRecord> = people
         .iter()

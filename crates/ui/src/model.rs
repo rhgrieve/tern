@@ -753,6 +753,8 @@ pub struct Conversation {
     pub channel: bool,
     /// Whom a call from here would ring.
     pub call: Option<Callable>,
+    /// The meeting the chat says is going on.
+    pub meeting: Option<crate::live::Started>,
 }
 
 /// Whom a call from a chat rings: the other person of a 1:1 chat, or the others of a group chat.
@@ -909,7 +911,22 @@ pub fn conversation(
             .as_ref()
             .filter(|_| thread.is_none())
             .and_then(|chat| callable(chat, me.as_deref())),
+        meeting: chat
+            .as_ref()
+            .filter(|_| thread.is_none())
+            .and_then(|_| meeting_on(store, id, now)),
     }
+}
+
+/// The meeting the chat's own messages say is going on: those of the longest meeting there is, not
+/// only those shown, which a busy meeting's chat would soon push out.
+fn meeting_on(store: &Store, id: &str, now: DateTime<Utc>) -> Option<crate::live::Started> {
+    // Clocks differ a little.
+    let to = now + chrono::Duration::minutes(10);
+    let messages = store
+        .messages_between(id, now - crate::live::LONGEST, to)
+        .ok()?;
+    crate::live::started(&messages, now)
 }
 
 /// How one list becomes another with the least change, for lists that keep their place: how many

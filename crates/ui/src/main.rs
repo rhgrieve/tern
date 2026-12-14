@@ -76,6 +76,12 @@ fn options() -> Options {
 fn start(desk: &Rc<Desk>, options: &Options) -> Rc<Window> {
     load_style();
     let app = desk.app();
+    // A picture is taken before any animation would have run: what slides in is there at once.
+    if options.screenshot.is_some()
+        && let Some(settings) = gtk4::Settings::default()
+    {
+        settings.set_gtk_enable_animations(false);
+    }
     if let Some(dark) = options.dark {
         let scheme = if dark {
             adw::ColorScheme::ForceDark

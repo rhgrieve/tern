@@ -13,6 +13,4 @@ tern-auth.workspace = true
 clap.workspace = true
 tokio = { workspace = true, features = ["io-std"] }
 url.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true
