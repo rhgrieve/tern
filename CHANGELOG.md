@@ -1,5 +1,13 @@
 # Changes
 
+## Unreleased
+
+**Fixed**
+
+- GNOME Software, Shelly and `flatpak info` show which version of Tern you have and which one an
+  update brings, with each release's date and page, and Tern's name and icon in the Flatpak repo.
+  Until now they knew nothing of Tern but its id.
+
 ## 0.3.5
 
 **New**
