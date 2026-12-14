@@ -165,7 +165,10 @@ impl Builder {
         for span in spans {
             match span {
                 Span::CodeBlock { language, code } => {
-                    self.block(Block::code(language.clone(), code.trim_end_matches('\n')))
+                    // Teams' own code editor writes every space as one that does not break: copied,
+                    // a shell or compiler takes those for letters.
+                    let code = code.trim_end_matches('\n').replace('\u{a0}', " ");
+                    self.block(Block::code(language.clone(), &code))
                 }
                 Span::Heading { children, .. } => {
                     let markup = inline(children);
@@ -491,6 +494,20 @@ mod tests {
         assert!(matches!(&blocks[2], Block::Quote(inner) if inner.len() == 1));
         assert!(blocks.contains(&Block::Rule));
         assert!(matches!(blocks.last(), Some(Block::Text(text)) if text == "after"));
+    }
+
+    #[test]
+    fn code_from_teams_copies_with_plain_spaces() {
+        // As Teams' code editor sends it.
+        let blocks = of(concat!(
+            r#"<pre class="language-plaintext" itemid="codeBlockEditor-1"><code>"#,
+            "systemctl&nbsp;--user&nbsp;daemon-reload<br>&nbsp;&nbsp;rm&nbsp;-f&nbsp;a</code></pre>",
+        ));
+        assert!(
+            matches!(&blocks[..], [Block::Code { text, .. }]
+                if text == "systemctl --user daemon-reload\n  rm -f a"),
+            "{blocks:?}"
+        );
     }
 
     #[test]
