@@ -38,6 +38,26 @@ pub struct ChatRow {
     pub apart: bool,
     /// What the user has written there and not sent, on one line.
     pub draft: Option<String>,
+    /// A meeting is going on in it.
+    pub meeting: bool,
+}
+
+/// Marks the rows of chats whose meeting is going on, as their own messages say. Only a chat with
+/// a message since the longest meeting began can have one.
+pub fn mark_meetings(
+    store: &Store,
+    chats: &[ChatRecord],
+    rows: &mut [ChatRow],
+    now: DateTime<Utc>,
+) {
+    for row in rows {
+        let recent = chats
+            .iter()
+            .find(|chat| chat.id == row.id)
+            .and_then(|chat| chat.last_message_at.max(chat.preview_at))
+            .is_some_and(|at| now - at < crate::live::LONGEST);
+        row.meeting = recent && meeting_on(store, &row.id, now).is_some();
+    }
 }
 
 /// Marks the rows that have drafts, by the drafts' keys: a conversation, or one of its threads as
@@ -753,6 +773,8 @@ pub struct Conversation {
     pub channel: bool,
     /// Whom a call from here would ring.
     pub call: Option<Callable>,
+    /// The meeting the chat says is going on.
+    pub meeting: Option<crate::live::Started>,
 }
 
 /// Whom a call from a chat rings: the other person of a 1:1 chat, or the others of a group chat.
@@ -909,7 +931,22 @@ pub fn conversation(
             .as_ref()
             .filter(|_| thread.is_none())
             .and_then(|chat| callable(chat, me.as_deref())),
+        meeting: chat
+            .as_ref()
+            .filter(|_| thread.is_none())
+            .and_then(|_| meeting_on(store, id, now)),
     }
+}
+
+/// The meeting the chat's own messages say is going on: those of the longest meeting there is, not
+/// only those shown, which a busy meeting's chat would soon push out.
+fn meeting_on(store: &Store, id: &str, now: DateTime<Utc>) -> Option<crate::live::Started> {
+    // Clocks differ a little.
+    let to = now + chrono::Duration::minutes(10);
+    let messages = store
+        .messages_between(id, now - crate::live::LONGEST, to)
+        .ok()?;
+    crate::live::started(&messages, now)
 }
 
 /// How one list becomes another with the least change, for lists that keep their place: how many
@@ -1009,6 +1046,24 @@ pub fn now() -> DateTime<Utc> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_list_marks_the_chat_whose_meeting_is_on() {
+        let store = crate::demo::store();
+        let chats = store.recent_chats(50).unwrap();
+        let now = now();
+        let mut rows = chat_rows(&chats, &[], Filter::Chats, Some("me"), now);
+        mark_meetings(&store, &chats, &mut rows, now);
+        let on: Vec<&str> = rows
+            .iter()
+            .filter(|row| row.meeting)
+            .map(|row| row.id.as_str())
+            .collect();
+        assert_eq!(on, ["c2"]);
+        // A day later it is taken to be over.
+        mark_meetings(&store, &chats, &mut rows, now + chrono::Duration::days(1));
+        assert!(rows.iter().all(|row| !row.meeting));
+    }
 
     #[test]
     fn chats_with_drafts_are_marked_but_the_open_one() {

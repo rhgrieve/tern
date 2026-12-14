@@ -25,7 +25,7 @@ use crate::row::{Item, say};
 use crate::sidebar::Sidebar;
 use crate::tools::{Tool, Tools};
 use crate::viewer::Viewer;
-use crate::{agenda, art, call, mention, palette, presence, service};
+use crate::{agenda, art, call, live, mention, palette, presence, service};
 
 const CHATS: usize = 400;
 
@@ -61,6 +61,10 @@ pub struct Window {
     composer: Composer,
     title: adw::WindowTitle,
     banner: adw::Banner,
+    /// A meeting is going on in the open chat: Join.
+    meeting_banner: adw::Banner,
+    /// What is known of that meeting.
+    live: RefCell<live::Live>,
     /// Above the chats, which are what one sees first in a narrow window.
     sign_in: adw::Banner,
     toasts: adw::ToastOverlay,
@@ -349,9 +353,19 @@ impl Window {
             header.pack_end(&call_button);
             let call_bar = call::Bar::new();
             let banner = adw::Banner::new("");
+            let meeting_banner = adw::Banner::builder()
+                .title("A meeting is going on in this chat")
+                .button_label("Join")
+                .button_style(adw::BannerButtonStyle::Suggested)
+                .build();
+            meeting_banner.connect_button_clicked({
+                let join = later(Window::join_meeting);
+                move |_| join()
+            });
             let main = adw::ToolbarView::builder().content(&pages).build();
             main.add_top_bar(&header);
             main.add_top_bar(&call_bar.root);
+            main.add_top_bar(&meeting_banner);
             main.add_top_bar(&banner);
 
             let content = adw::NavigationPage::new(&main, "Conversation");
@@ -514,6 +528,7 @@ impl Window {
                         window.save_drafts();
                         window.show_drafts();
                         window.show_typing();
+                        window.ask_live();
                         ticks.set(ticks.get() + 1);
                         if ticks.get().is_multiple_of(RECEIPTS) {
                             window.ask_receipts();
@@ -569,6 +584,8 @@ impl Window {
                 composer,
                 title,
                 banner,
+                meeting_banner,
+                live: RefCell::default(),
                 sign_in,
                 toasts,
                 pages,
@@ -831,6 +848,70 @@ impl Window {
         self.call_bar.show(call);
         self.side_call.show(call);
         self.call_button.set_sensitive(call.is_none());
+        self.show_live();
+    }
+
+    /// Shows the banner while a meeting is going on in the open chat, unless the user is in it.
+    fn show_live(&self) {
+        let (on, joined) = {
+            let live = self.live.borrow();
+            let open = self.state.borrow().open.clone();
+            let here = live
+                .chat()
+                .is_some_and(|chat| open.as_deref() == Some(chat));
+            (
+                here && live.shown() && !self.calendar.get(),
+                live.chat()
+                    .is_some_and(|chat| self.desk.in_meeting_of(chat)),
+            )
+        };
+        self.meeting_banner.set_revealed(on && !joined);
+    }
+
+    /// Asks Teams whether the open chat's meeting is going on, when it is time to.
+    fn ask_live(self: &Rc<Self>) {
+        if self.desk.demo {
+            return;
+        }
+        let Some(chat) = self.live.borrow_mut().ask(Instant::now()) else {
+            return;
+        };
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let answer = live::ask(&chat).await;
+            if let Some(window) = weak.upgrade() {
+                let before = window.live.borrow().shown();
+                window
+                    .live
+                    .borrow_mut()
+                    .answer(&chat, answer, Instant::now());
+                window.show_live();
+                // The chat's row in the list says so too.
+                if window.live.borrow().shown() != before {
+                    window.read_chats();
+                }
+            }
+        });
+    }
+
+    /// The row of the chat whose meeting Teams was asked about shows what Teams said.
+    fn mark_live(&self, rows: &mut [ChatRow]) {
+        let live = self.live.borrow();
+        if let Some(row) = live
+            .chat()
+            .and_then(|chat| rows.iter_mut().find(|row| row.id == chat))
+        {
+            row.meeting = live.shown();
+        }
+    }
+
+    /// Joins the meeting of the open chat.
+    fn join_meeting(self: &Rc<Self>) {
+        let Some(chat) = self.live.borrow().chat().map(str::to_owned) else {
+            return;
+        };
+        let name = self.title.title().to_string();
+        self.desk.join_chat(&chat, &name, self);
     }
 
     /// Shows the calendar instead of a conversation.
@@ -839,6 +920,7 @@ impl Window {
             self.leave();
             self.calendar.set(true);
             self.set_titles("Calendar", "");
+            self.show_live();
             self.pages.set_visible_child_name("calendar");
             self.read_agenda();
             if !self.desk.demo {
@@ -1478,13 +1560,16 @@ impl Window {
                         chats.extend(store.chat(id).ok().flatten());
                     }
                 }
-                model::chat_rows(&chats, &pinned, filter, me.as_deref(), now)
+                let mut rows = model::chat_rows(&chats, &pinned, filter, me.as_deref(), now);
+                model::mark_meetings(&store, &chats, &mut rows, now);
+                rows
             })
             .await;
             if let (Some(window), Ok(mut rows)) = (weak.upgrade(), rows)
                 && window.chats_turn.get() == turn
             {
                 window.mark_drafts(&mut rows);
+                window.mark_live(&mut rows);
                 window.sidebar.set(rows);
                 if window.connected.get() {
                     window.ask_presence(false);
@@ -1556,6 +1641,8 @@ impl Window {
             already
         };
         self.calendar.set(false);
+        // Another chat's meeting is not this one's.
+        self.show_live();
         self.split.set_show_content(true);
         self.sidebar.select(id);
         if already {
@@ -1621,6 +1708,13 @@ impl Window {
         self.want_pictures(&conversation.items);
         self.set_titles(&conversation.title, &conversation.subtitle);
         self.set_callable(conversation.call.clone());
+        if let Some(open) = self.state.borrow().open.clone() {
+            self.live
+                .borrow_mut()
+                .read(&open, conversation.meeting.clone());
+        }
+        self.show_live();
+        self.ask_live();
         let people = conversation
             .items
             .iter()

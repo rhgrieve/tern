@@ -18,6 +18,7 @@ pub mod highlight;
 pub mod history;
 pub mod join;
 pub mod list;
+pub mod live;
 pub mod log;
 pub mod mark;
 pub mod marks;

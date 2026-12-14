@@ -14,6 +14,10 @@
   Shelly: install it from the repo each release publishes at <https://rhgrieve.github.io/tern/>,
   or from a release's `.flatpak` file, which now names that repo. Both are signed. A Tern
   installed from an earlier `.flatpak` file has to be installed once more to be updated.
+- When a meeting is going on in a chat, a banner above the chat says so, with Join, and the chat is
+  marked in the list and beside its name. Join enters the meeting muted, with sound only, as joining
+  from the calendar does. Tern goes by the chat's own "meeting started" and "meeting ended", and
+  asks Teams now and then in case an end was missed.
 
 ## 0.3.4
 

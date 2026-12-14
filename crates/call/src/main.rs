@@ -10,10 +10,14 @@
 //! `hangup` are read from the standard input, and its end hangs up: the window that started the
 //! call cannot go away and leave it running.
 //!
+//! `live` asks whether a meeting is going on in a chat and prints `live` or `not live`; `meeting`
+//! joins it by the chat as well as by a link.
+//!
 //! `answer` and `decline` take a ring that Tern's service heard: its push, as the first line of the
 //! standard input. They say `caller: …` once the call is reached.
 
 mod guard;
+mod live;
 mod math;
 
 use std::process::ExitCode;
@@ -96,9 +100,9 @@ enum Call {
         #[arg(long)]
         pipe: bool,
     },
-    /// Join a meeting by its link, with sound only, muted
+    /// Join a meeting by its link, or the meeting going on in a chat, with sound only, muted
     Meeting {
-        /// https://teams.microsoft.com/l/meetup-join/…
+        /// https://teams.microsoft.com/l/meetup-join/…, or a chat: 19:…@thread.v2
         link: String,
         /// Take mute, unmute and hangup on the standard input; its end hangs up
         #[arg(long)]
@@ -112,6 +116,11 @@ enum Call {
     },
     /// Decline a call that rang, for all your devices; its push is the first line of the input
     Decline,
+    /// Whether a meeting is going on in a chat: prints `live` or `not live`
+    Live {
+        /// The chat: 19:…@thread.v2
+        thread: String,
+    },
 }
 
 fn main() -> ExitCode {
@@ -144,7 +153,7 @@ fn main() -> ExitCode {
                 } else {
                     AudioMode::Platform
                 };
-                place(CallSpec::Echo, connected_for, audio, pipe).await
+                place(CallSpec::Echo.into(), connected_for, audio, pipe).await
             }
             Call::Person {
                 mri,
@@ -152,7 +161,7 @@ fn main() -> ExitCode {
                 name,
                 pipe,
             } => match person(mri, thread, name) {
-                Ok(spec) => place(spec, LONGEST, AudioMode::Platform, pipe).await,
+                Ok(spec) => place(spec.into(), LONGEST, AudioMode::Platform, pipe).await,
                 Err(error) => Err(error),
             },
             Call::Group {
@@ -160,15 +169,25 @@ fn main() -> ExitCode {
                 members,
                 pipe,
             } => match group(thread, &members) {
-                Ok(spec) => place(spec, LONGEST, AudioMode::Platform, pipe).await,
+                Ok(spec) => place(spec.into(), LONGEST, AudioMode::Platform, pipe).await,
                 Err(error) => Err(error),
             },
-            Call::Meeting { link, pipe } => match meeting(&link) {
-                Ok(spec) => place(spec, LONGEST, AudioMode::Platform, pipe).await,
+            Call::Meeting {
+                link,
+                pipe,
+            } if live::is_chat(&link) => {
+                place(Wanted::ChatMeeting(link), LONGEST, AudioMode::Platform, pipe).await
+            }
+            Call::Meeting {
+                link,
+                pipe,
+            } => match meeting(&link) {
+                Ok(spec) => place(spec.into(), LONGEST, AudioMode::Platform, pipe).await,
                 Err(error) => Err(error),
             },
             Call::Answer { pipe } => answer(pipe, false).await,
             Call::Decline => answer(false, true).await,
+            Call::Live { thread } => tell_live(&thread).await,
         }
     });
     // The call code may leave tasks behind; they end with the process, not after it.
@@ -337,9 +356,12 @@ struct Setup {
     session: Session,
     poll_session: Session,
     config: EngineConfig,
+    /// The account's region, where its chats are.
+    region: String,
 }
 
-async fn prepare() -> Result<Setup, String> {
+/// `chat`, when given, is the one chat whose properties the sessions may read.
+async fn prepare(chat: Option<&str>) -> Result<Setup, String> {
     let text = |error: &dyn std::fmt::Display| error.to_string();
     let endpoint = HttpEndpoint::new().map_err(|error| text(&error))?;
     let broker = Broker::new(Box::new(endpoint), Box::new(KeyringStore));
@@ -367,10 +389,11 @@ async fn prepare() -> Result<Setup, String> {
     let region = regions.region.clone();
     let open = || {
         let region = region.clone();
+        let chat = chat.map(str::to_owned);
         Session::with_provider(broker.clone(), SessionConfig::default())
             .with_region(&regions.region)
             .with_guard(Arc::new(move |request| {
-                let allowed = guard::allows(request, &region);
+                let allowed = guard::allows(request, &region, chat.as_deref());
                 if !allowed {
                     eprintln!(
                         "refused: {} {}",
@@ -401,22 +424,66 @@ async fn prepare() -> Result<Setup, String> {
         session,
         poll_session,
         config,
+        region,
     })
+}
+
+/// What to call: a call that is known, or the meeting going on in a chat, asked of Teams first.
+enum Wanted {
+    Spec(CallSpec),
+    ChatMeeting(String),
+}
+
+impl From<CallSpec> for Wanted {
+    fn from(spec: CallSpec) -> Wanted {
+        Wanted::Spec(spec)
+    }
+}
+
+/// Prints whether a meeting is going on in `thread`.
+async fn tell_live(thread: &str) -> Result<(), String> {
+    if !live::is_chat(thread) {
+        return Err("That is not a group or meeting chat.".into());
+    }
+    let setup = prepare(Some(thread)).await?;
+    let meeting = live::meeting(&setup.session, &setup.region, thread).await?;
+    println!(
+        "{}",
+        if meeting.is_some() {
+            "live"
+        } else {
+            "not live"
+        }
+    );
+    Ok(())
 }
 
 /// Places the call and stays until it ends: hung up after `connected_for`, by the other side, by
 /// a command or signal, or for not being answered in time.
 async fn place(
-    spec: CallSpec,
+    wanted: Wanted,
     connected_for: Duration,
     audio: AudioMode,
     pipe: bool,
 ) -> Result<(), String> {
+    let chat = match &wanted {
+        Wanted::ChatMeeting(chat) => Some(chat.as_str()),
+        Wanted::Spec(_) => None,
+    };
     let Setup {
         session,
         poll_session,
         config,
-    } = prepare().await?;
+        region,
+    } = prepare(chat).await?;
+    let spec = match wanted {
+        Wanted::Spec(spec) => spec,
+        Wanted::ChatMeeting(chat) => live::meeting(&session, &region, &chat)
+            .await?
+            .and_then(|meeting| meeting.target())
+            .map(CallSpec::Meeting)
+            .ok_or("The meeting is over.")?,
+    };
     let (routing, relay_host) = (config.routing.clone(), config.relay_host.clone());
     let options = CallOptions {
         hold_after_connected: Some(connected_for),
@@ -520,7 +587,8 @@ async fn answer(pipe: bool, decline: bool) -> Result<(), String> {
         session,
         poll_session,
         config,
-    } = prepare().await?;
+        ..
+    } = prepare(None).await?;
     let (engine, mut events) = CallEngine::start(session, poll_session, config)
         .await
         .map_err(|error| error.to_string())?;

@@ -208,7 +208,8 @@ impl Call {
         Call::start(&arguments, None, &who.name, Stage::Calling, changed)
     }
 
-    /// Joins the meeting of `link`, with sound only, muted; `name` is what the bar calls it.
+    /// Joins the meeting of `link`, or the meeting going on in a chat `19:…@thread.v2`, with sound
+    /// only, muted; `name` is what the bar calls it.
     pub fn meeting(
         link: &str,
         name: &str,

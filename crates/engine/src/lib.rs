@@ -12,7 +12,7 @@ mod sync;
 
 pub use agenda::{
     Agenda, Answer, Meeting, Place, Reminder, Reminders, Stage, agenda, keep_agenda,
-    meeting_address, next_reminder, place,
+    meeting_address, meeting_chat, next_reminder, place,
 };
 pub use backend::{Act, Backend, Failure, Teams, read_only_guard};
 pub use data::{accounts, database_path, open_read_only, open_store};

@@ -42,6 +42,8 @@ pub struct Desk {
     call: RefCell<Option<Rc<Call>>>,
     /// A clock of the call is running.
     ticking: Cell<bool>,
+    /// The chat of the meeting the call that is on is in, if it is a meeting's.
+    call_chat: RefCell<Option<String>>,
 }
 
 impl Desk {
@@ -57,6 +59,7 @@ impl Desk {
             chats: RefCell::default(),
             call: RefCell::default(),
             ticking: Cell::default(),
+            call_chat: RefCell::default(),
         })
     }
 
@@ -81,7 +84,7 @@ impl Desk {
             "calling someone"
         });
         let started = Call::place(who, self.follow(Rc::downgrade(from)));
-        self.started(started, from);
+        self.started(started, from, None);
     }
 
     /// Answers the call that `push` told of, in the main window.
@@ -98,7 +101,7 @@ impl Desk {
         }
         self.log_call("answering");
         let started = Call::answer(push, self.follow(Rc::downgrade(&main)));
-        self.started(started, &main);
+        self.started(started, &main, None);
     }
 
     /// Declines the call that `push` told of, for all the user's devices.
@@ -112,9 +115,35 @@ impl Desk {
         }
     }
 
-    fn started(self: &Rc<Self>, started: Result<Rc<Call>, glib::Error>, from: &Rc<Window>) {
+    /// Joins the meeting going on in `chat`, from `from`; `name` is what the bar calls it.
+    pub fn join_chat(self: &Rc<Self>, chat: &str, name: &str, from: &Rc<Window>) {
+        if self.demo {
+            return;
+        }
+        if self.call.borrow().is_some() {
+            from.toast("Hang up first to join the meeting");
+            return;
+        }
+        self.log_call("joining the meeting of a chat");
+        let started = Call::meeting(chat, name, self.follow(Rc::downgrade(from)));
+        self.started(started, from, Some(chat.to_owned()));
+    }
+
+    /// Whether the call that is on is the meeting of `chat`.
+    pub fn in_meeting_of(&self, chat: &str) -> bool {
+        self.call.borrow().is_some() && self.call_chat.borrow().as_deref() == Some(chat)
+    }
+
+    /// `chat` is the chat of the meeting the call is in, if it is a meeting's.
+    fn started(
+        self: &Rc<Self>,
+        started: Result<Rc<Call>, glib::Error>,
+        from: &Rc<Window>,
+        chat: Option<String>,
+    ) {
         match started {
             Ok(call) => {
+                self.call_chat.replace(chat);
                 let desk = Rc::downgrade(self);
                 call.on_said(move |line| {
                     if let Some(desk) = desk.upgrade() {
@@ -275,7 +304,7 @@ impl Desk {
             .meeting_name(link)
             .unwrap_or_else(|| "the meeting".into());
         let started = Call::meeting(link, &name, self.follow(Rc::downgrade(&main)));
-        self.started(started, &main);
+        self.started(started, &main, tern_engine::meeting_chat(link));
     }
 
     /// The subject of the meeting of `link`, if the calendar has it.

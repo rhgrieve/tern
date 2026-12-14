@@ -55,6 +55,7 @@
 .chat .draft { color: var(--accent-color); font-weight: 700; }
 .presence { background: var(--window-bg-color); border-radius: 99px; margin-right: -3px; margin-bottom: -2px; }
 .chats .presence { background: var(--sidebar-bg-color); }
+.chat .meeting-on { color: var(--accent-color); }
 .unread-dot { min-width: 9px; min-height: 9px; border-radius: 99px; background: var(--accent-bg-color); }
 .chat.muted .unread-dot { background: alpha(currentColor, 0.4); }
 .composer { background: var(--card-bg-color); border-radius: 14px; margin: 0 16px 16px 16px; padding: 4px; box-shadow: 0 0 0 1px alpha(currentColor, 0.1); }

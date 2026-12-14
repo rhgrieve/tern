@@ -355,9 +355,39 @@ pub fn meeting_address(address: &str) -> Option<String> {
     }
 }
 
+/// The chat of the meeting of a `meetup-join` address: `19:…@thread.v2`.
+pub fn meeting_chat(address: &str) -> Option<String> {
+    let url = url::Url::parse(&meeting_address(address)?).ok()?;
+    let mut parts = url.path_segments()?.filter(|part| !part.is_empty());
+    let (Some("l"), Some("meetup-join"), Some(chat)) = (parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+    let chat = percent_encoding::percent_decode_str(chat)
+        .decode_utf8()
+        .ok()?;
+    (chat.starts_with("19:") && chat.ends_with("@thread.v2")).then(|| chat.into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_meeting_link_names_its_chat() {
+        assert_eq!(
+            meeting_chat(
+                "https://teams.microsoft.com/l/meetup-join/19%3ameeting_NzQ5%40thread.v2/0?context=%7b%7d"
+            )
+            .as_deref(),
+            Some("19:meeting_NzQ5@thread.v2")
+        );
+        assert_eq!(
+            meeting_chat("https://teams.microsoft.com/meet/123?p=x"),
+            None
+        );
+        assert_eq!(meeting_chat("https://teams.microsoft.com/l/chat/0/0"), None);
+    }
 
     fn at(text: &str) -> DateTime<Utc> {
         text.parse().unwrap()
