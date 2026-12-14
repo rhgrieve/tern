@@ -23,6 +23,8 @@ struct RowWidgets {
     there: gtk::DrawingArea,
     title: gtk::Label,
     when: gtk::Label,
+    /// A meeting is going on.
+    meeting: gtk::Image,
     preview: gtk::Label,
     draft: gtk::Label,
     dot: gtk::Box,
@@ -57,8 +59,23 @@ fn build() -> RowWidgets {
     let dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     dot.add_css_class("unread-dot");
     dot.set_valign(gtk::Align::Center);
+    let meeting = gtk::Image::builder()
+        .icon_name("camera-video-symbolic")
+        .tooltip_text("A meeting is going on")
+        .visible(false)
+        .build();
+    meeting.add_css_class("meeting-on");
+    // On the line of the name and time beside it.
+    for widget in [
+        title.upcast_ref::<gtk::Widget>(),
+        meeting.upcast_ref(),
+        when.upcast_ref(),
+    ] {
+        widget.set_valign(gtk::Align::BaselineFill);
+    }
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     top.append(&title);
+    top.append(&meeting);
     top.append(&when);
     let bottom = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     bottom.append(&draft);
@@ -77,6 +94,7 @@ fn build() -> RowWidgets {
         there,
         title,
         when,
+        meeting,
         preview,
         draft,
         dot,
@@ -94,6 +112,7 @@ fn bind(widgets: &RowWidgets, row: &ChatRow) {
     presence::set(&widgets.there, row.person.as_deref());
     widgets.title.set_text(&row.title);
     widgets.when.set_text(&row.when);
+    widgets.meeting.set_visible(row.meeting);
     widgets
         .preview
         .set_text(row.draft.as_deref().unwrap_or(&row.preview));
@@ -116,6 +135,11 @@ fn spoken(row: &ChatRow) -> String {
     let mentions = if row.mentions { ", mentions you" } else { "" };
     let pinned = if row.pinned { ", pinned" } else { "" };
     let muted = if row.muted { ", muted" } else { "" };
+    let meeting = if row.meeting {
+        ", a meeting is going on"
+    } else {
+        ""
+    };
     let there = row
         .person
         .as_deref()
@@ -127,7 +151,7 @@ fn spoken(row: &ChatRow) -> String {
         None => String::new(),
     };
     format!(
-        "{}{there}{pinned}{unread}{mentions}{muted}.{draft} {} {}",
+        "{}{there}{meeting}{pinned}{unread}{mentions}{muted}.{draft} {} {}",
         row.title, row.preview, row.when
     )
 }

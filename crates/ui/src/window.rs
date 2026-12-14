@@ -65,8 +65,6 @@ pub struct Window {
     meeting_banner: adw::Banner,
     /// What is known of that meeting.
     live: RefCell<live::Live>,
-    /// Beside the title while it is going on.
-    live_icon: gtk::Image,
     /// Above the chats, which are what one sees first in a narrow window.
     sign_in: adw::Banner,
     toasts: adw::ToastOverlay,
@@ -321,24 +319,7 @@ impl Window {
             let agenda = agenda::View::default();
             pages.add_named(&agenda.root, Some("calendar"));
             let title = adw::WindowTitle::new("", "");
-            // Beside the chat's name while its meeting is going on, also for who is in it.
-            let live_icon = gtk::Image::builder()
-                .icon_name("camera-video-symbolic")
-                .tooltip_text("A meeting is going on")
-                .valign(gtk::Align::BaselineFill)
-                .visible(false)
-                .css_classes(["accent"])
-                .build();
-            live_icon.update_property(&[gtk::accessible::Property::Label("A meeting is going on")]);
-            title.set_valign(gtk::Align::BaselineFill);
-            // The title's baseline is that of its first line, the chat's name, where the icon sits.
-            if let Some(lines) = title.first_child().and_downcast::<gtk::Box>() {
-                lines.set_baseline_child(0);
-            }
-            let titled = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-            titled.append(&live_icon);
-            titled.append(&title);
-            let header = adw::HeaderBar::builder().title_widget(&titled).build();
+            let header = adw::HeaderBar::builder().title_widget(&title).build();
             let back = gtk::Button::builder()
                 .icon_name("go-previous-symbolic")
                 .tooltip_text("Back to the channel (Esc)")
@@ -605,7 +586,6 @@ impl Window {
                 banner,
                 meeting_banner,
                 live: RefCell::default(),
-                live_icon,
                 sign_in,
                 toasts,
                 pages,
@@ -872,7 +852,6 @@ impl Window {
     }
 
     /// Shows the banner while a meeting is going on in the open chat, unless the user is in it.
-    /// The icon by the title says so also while the user is in it.
     fn show_live(&self) {
         let (on, joined) = {
             let live = self.live.borrow();
@@ -886,7 +865,6 @@ impl Window {
                     .is_some_and(|chat| self.desk.in_meeting_of(chat)),
             )
         };
-        self.live_icon.set_visible(on);
         self.meeting_banner.set_revealed(on && !joined);
     }
 
@@ -902,13 +880,29 @@ impl Window {
         glib::spawn_future_local(async move {
             let answer = live::ask(&chat).await;
             if let Some(window) = weak.upgrade() {
+                let before = window.live.borrow().shown();
                 window
                     .live
                     .borrow_mut()
                     .answer(&chat, answer, Instant::now());
                 window.show_live();
+                // The chat's row in the list says so too.
+                if window.live.borrow().shown() != before {
+                    window.read_chats();
+                }
             }
         });
+    }
+
+    /// The row of the chat whose meeting Teams was asked about shows what Teams said.
+    fn mark_live(&self, rows: &mut [ChatRow]) {
+        let live = self.live.borrow();
+        if let Some(row) = live
+            .chat()
+            .and_then(|chat| rows.iter_mut().find(|row| row.id == chat))
+        {
+            row.meeting = live.shown();
+        }
     }
 
     /// Joins the meeting of the open chat.
@@ -1566,13 +1560,16 @@ impl Window {
                         chats.extend(store.chat(id).ok().flatten());
                     }
                 }
-                model::chat_rows(&chats, &pinned, filter, me.as_deref(), now)
+                let mut rows = model::chat_rows(&chats, &pinned, filter, me.as_deref(), now);
+                model::mark_meetings(&store, &chats, &mut rows, now);
+                rows
             })
             .await;
             if let (Some(window), Ok(mut rows)) = (weak.upgrade(), rows)
                 && window.chats_turn.get() == turn
             {
                 window.mark_drafts(&mut rows);
+                window.mark_live(&mut rows);
                 window.sidebar.set(rows);
                 if window.connected.get() {
                     window.ask_presence(false);
